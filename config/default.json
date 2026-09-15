@@ -1,1 +1,11 @@
-{"geography":"US","products":["wireless earbuds","air fryer","protein powder"],"categories":[],"top_n":10,"max_research_candidates":3,"timeout_seconds":15,"cache_hours":24,"stale_days":35}
+{
+  "geography": "US",
+  "products": [],
+  "categories": [],
+  "top_n": 10,
+  "max_research_candidates": 10,
+  "timeout_seconds": 15,
+  "cache_hours": 24,
+  "stale_days": 35,
+  "discovery_mode": "source_ranked"
+}

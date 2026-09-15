@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from .core import research, windows
 from .providers import collect_census, collect_google_historical, collect_google_rss, collect_amazon_movers
+from .discovery import load_discovery, discover_names
+from .marketplace import collect_best_sellers
+from .context_sources import load_context
 from .llm_agents import research as llm_research, validate as llm_validate, doctor as llm_doctor, strict_research
 CHECKPOINT_SCHEMA_VERSION=2
 
@@ -33,13 +36,17 @@ def _safe_status(source):
 def collect_data(base,con,cfg,replay=False):
  if replay:return {'source_status':{'replay':{'status':'replay_no_network'}}}
  raw=Path(base)/'data'/'live'
- return {'source_status':{'census':collect_census(raw,con),'google_trends_historical':collect_google_historical(raw,con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(raw),'amazon_movers':collect_amazon_movers(raw),'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}}
+ return {'source_status':{'census':collect_census(raw,con),'google_trends_historical':collect_google_historical(raw,con,cfg.get('products',[]),cfg.get('geography','US')),'google_trending_rss':collect_google_rss(raw),'google_shopping_discovery':load_discovery(base),'amazon_movers':collect_amazon_movers(raw),'amazon_bestsellers':collect_best_sellers(raw),**load_context(base),'tiktok':{'status':'unconfigured','url':'https://ads.tiktok.com/creative/creativeCenter/trends','reason':'No supported product-ranking adapter is configured; social trend previews need a fresh browser review.'},**{p:{'status':'unconfigured','reason':'No live licensed adapter is configured. A provider-authorized product export or API contract is required.'} for p in ('circana','niq','similarweb')}}}
 def calculate_trends(con,as_of,top_n): return {'calculation':research(con,as_of,top_n)}
 def candidate_inputs(calculation,cfg,source_status):
  out=[]
- for name in cfg.get('products',[]):
+ names=discover_names(calculation,source_status,cfg.get('top_n',10)) if cfg.get('discovery_mode')=='source_ranked' else cfg.get('products',[])
+ for name in names:
   found=[c for c in calculation.get('candidates',[]) if c.get('product')==name]
   out.append({'as_of':calculation['as_of'],'geography':cfg.get('geography','US'),'comparison_windows':{str(n):{'current':[str(a),str(b)],'prior':[str(c),str(d)]} for n,(a,b,c,d) in windows(calculation['as_of']).items()},'configured_candidates':[{'candidate_id':name,'display_name':name,'identity_type':'configured_search_query_not_sku'}],'observed_history_coverage':[{'candidate_id':name,'history_available':bool(found),'observed_sources':sorted({x.get('source') for x in found if x.get('source')}),'period_statuses':[x.get('periods',{}) for x in found]}],'provider_status':_safe_status(source_status)})
+ for handoff in out:
+  name=handoff['configured_candidates'][0]['candidate_id']
+  handoff['discovery_evidence']=[{k:group[k] for k in ('period','url','retrieved_at','metric','scope')} | {'row':row} for group in source_status.get('google_shopping_discovery',{}).get('groups',[]) for row in group['rows'] if row['product']==name]
  return out
 def research_candidate(base,handoff,checkpoint_dir):
  """One candidate only; only schema-valid completed results are checkpointed."""
@@ -62,6 +69,8 @@ def build_report(calculation,source_status,candidate_research,run_id):
    season=result['seasonality']; seasons.append({'candidate_id':item.get('candidate_id'),'status':season.get('status'),'text':season.get('text',''),'evidence_urls':season.get('evidence_urls',[]),'limitations':season.get('limitations',[])})
  report['llm_research']={'status':'ok' if candidate_research and all(x.get('result',{}).get('status')=='ok' for x in candidate_research) else 'failed','result':{'claims':claims,'seasonality':{'status':'unavailable','text':'See per-candidate seasonality findings below.','evidence_urls':[],'limitations':[]}}}; report['candidate_seasonality']=seasons
  report['macro_context']={'census':{'status':source_status.get('census',{}).get('status'),'latest_period':source_status.get('census',{}).get('latest_period'),'samples':source_status.get('census',{}).get('sample_cells',[]),'source_url':source_status.get('census',{}).get('url'),'label':'US monthly category macro context; not product ranking evidence'}}
+ from .claim_manifest import manifest
+ report['evidence_claims']=manifest(report)
  return {'report':report}
 def validate_report(base,report,deterministic,allow_llm=True):
  llm={'status':'skipped','reason':'deterministic_failed'}

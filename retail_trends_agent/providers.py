@@ -5,7 +5,12 @@ import requests
 from .core import now, insert
 
 SOURCES={
-'census':{'status':'available','url':'https://api.census.gov/data/timeseries/eits/mrtsadv.html','metric':'monthly sales, millions USD','cadence':'monthly; advance estimates about 9 working days after month-end','scope':'US category context; not SKU-level'},
+'census':{'status':'public_download','url':'https://www.census.gov/retail/marts/www/timeseries.html','metric':'advance monthly sales, millions USD','cadence':'monthly; official Census release schedule','scope':'US category context; not SKU-level'},
+'amazon_bestsellers':{'status':'public_collector','url':'https://www.amazon.com/gp/bestsellers/kitchen','metric':'current category best-seller rank','cadence':'snapshot each run','scope':'US Kitchen & Dining; not growth or a global retail ranking'},
+'google_shopping_discovery':{'status':'browser_import','url':'https://trends.google.com/trends/explore','metric':'provider-published rising product-query search interest','cadence':'fresh capture required; expires after 24 hours','scope':'US Shopping category, Google Shopping search; 7 days, month, 12 months'},
+'helium10':{'status':'browser_import','url':'https://www.helium10.com/tools/free/amazon-trending-products/','metric':'estimated monthly units and revenue','cadence':'fresh browser capture','scope':'free tool limited; official MCP requires Diamond and OAuth'},
+'pinterest':{'status':'browser_import','url':'https://trends.pinterest.com/','metric':'Pin-save spotlight topic interest','cadence':'source-defined windows','scope':'early-interest context, not SKU sales'},
+'tiktok':{'status':'not_connected','url':'https://ads.tiktok.com/creative/creativeCenter/trends','metric':'hashtag and video engagement','cadence':'source-defined windows','scope':'product-ranking access not established'},
 'google_trends':{'status':'import_only','url':'https://trends.google.com/trends/','metric':'indexed search interest (0-100 within an export)','cadence':'user-export dependent','scope':'CSV import required: do not automate undocumented endpoints or bypass access controls'},
 'amazon_movers':{'status':'import_only','url':'https://www.amazon.com/gp/movers-and-shakers','metric':'24-hour sales-rank change','cadence':'daily page snapshot','scope':'CSV import only unless authorized supported access; a single day cannot establish longer trends'},
 'circana':{'status':'configured_csv_only','url':'https://www.circana.com/','metric':'licensed POS/import-defined','cadence':'license-defined','scope':'requires existing credential or CSV, never purchased'},
@@ -37,60 +42,8 @@ def collect_amazon_movers(rawdir):
   r=requests.get(url,timeout=15,headers={'User-Agent':'retail-trends-agent/0.1 research contact'}); r.raise_for_status()
   if 'robot' in r.text.lower() or 'captcha' in r.text.lower(): return {'status':'blocked','url':url,'reason':'access-control response; no bypass attempted','retrieved_at':now()}
   p,h=_raw(rawdir,'amazon-movers',r.content)
-  return {'status':'collected_snapshot','url':url,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':0,'semantics':'24-hour rank-change page snapshot; parser intentionally does not infer sales or multi-day growth'}
+  return {'status':'unavailable','url':url,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':0,'reason':'Page retrieved, but no verified product rank records were extracted. This is not a working product-data connection.','semantics':'24-hour rank-change only; never multi-day sales growth'}
  except Exception as e: return {'status':'blocked','url':url,'reason':type(e).__name__,'retrieved_at':now()}
 def collect_census(rawdir, con=None):
-    # Census examples now require a free API key; never scrape the release page as a substitute.
-    key=os.getenv('CENSUS_API_KEY')
-    if not key:
-      # Official MRTS page exposes an Excel time-series download. Discover and report it rather
-      # than scrape a presentation page; stdlib cannot safely parse legacy XLS, so user download/import remains explicit.
-      fallback='https://www.census.gov/econ/currentdata/?program=MRTS'
-      try:
-       page=requests.get(fallback,timeout=15,headers={'User-Agent':'retail-trends-agent/0.1'}); page.raise_for_status()
-       links=re.findall(r'https?[^"\']+?\.xls[x]?',page.text,re.I)
-       xls='https://www.census.gov/retail/mrts/www/mrtssales92-present.xls'
-       data=requests.get(xls,timeout=30,headers={'User-Agent':'retail-trends-agent/0.1 contact: research'}); data.raise_for_status(); p,h=_raw(rawdir,'census-mrts-sales',data.content)
-       if data.content[:2]==b'PK':
-        import openpyxl
-        book=openpyxl.load_workbook(io.BytesIO(data.content),read_only=True,data_only=True)
-        sheets=list(book.worksheets)
-       else: raise ValueError('unsupported Census workbook format')
-       from openpyxl.utils import get_column_letter
-       rows=[]; refs=[]
-       for sheet in sheets:
-        matrix=list(sheet.iter_rows(values_only=True)); headers=matrix[4] if len(matrix)>4 else []
-        periods={i:__import__('datetime').datetime.strptime(re.sub(r'\(p\)','',str(v)).replace('.','').strip(),'%b %Y').date().isoformat() for i,v in enumerate(headers) if isinstance(v,str) and re.match(r'^[A-Z][a-z]+\.? \d{4}',v)}
-        mode=None
-        for rix,row in enumerate(matrix):
-         label=str(row[1]).strip() if len(row)>1 and row[1] else ''
-         if label in ('NOT ADJUSTED','SEASONALLY ADJUSTED'): mode=label.lower().replace(' ','_'); continue
-         if not mode or not label or label.startswith('('): continue
-         code=str(row[0]).strip() if row and row[0] not in (None,'') else 'aggregate'
-         for cix,period in periods.items():
-          if cix<len(row) and isinstance(row[cix],(int,float)):
-           rows.append(('census','category:'+code+' '+label,'US','monthly_retail_sales_'+mode,'million_usd',period,float(row[cix]),xls,now(),str(p),h,'Official Census MRTS macro category context; not SKU/product',0)); refs.append({'sheet':sheet.title,'cell':get_column_letter(cix+1)+str(rix+1),'period':period,'value':float(row[cix]),'category':label,'adjustment':mode})
-       if con and rows: insert(con,rows)
-       latest=max(x['period'] for x in refs); samples=[x for x in refs if x['period']==latest][:3]
-       return {'status':'collected','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':len(rows),'latest_period':latest,'sample_cells':samples,'scope':'macro category context only; units millions USD; adjusted and not-adjusted separated'}
-      except Exception as e: return {'status':'unavailable','reason':'CENSUS fallback failed: '+type(e).__name__,'official_page':fallback,'retrieved_at':now()}
-    url='https://api.census.gov/data/timeseries/eits/mrtsadv?get=data_type_code,time_slot_id,seasonally_adj,category_code,cell_value,error_data&for=us:*&time=from+2024-01&key='+key
-    err=None
-    for i in range(3):
-      try:
-       r=requests.get(url,timeout=15,headers={'User-Agent':'retail-trends-agent/0.1 (research)' }); r.raise_for_status()
-       if 'text/html' in r.headers.get('content-type','') or not r.content.lstrip().startswith(b'['): raise requests.RequestException('provider did not return JSON data')
-       p=Path(rawdir)/f'census-{now().replace(":","")}.json'; p.write_bytes(r.content)
-       safe_url=url.split('&key=')[0]+'&key=[redacted]'
-       payload=r.json(); header=payload[0]; values=[dict(zip(header,x)) for x in payload[1:]]; inserted=0
-       if con:
-        rows=[]; h=hashlib.sha256(r.content).hexdigest()
-        for x in values:
-         try: value=float(x['cell_value'])
-         except (KeyError,ValueError): continue
-         # Category-code observations are explicitly category context, not product/SKU claims.
-         rows.append(('census','category:'+x.get('category_code','unknown'),'US','monthly_retail_sales_'+x.get('data_type_code','unknown'),'million_usd',x.get('time',x.get('time_slot_date'))+'-01',value,safe_url,now(),str(p),h,'Census category context; not SKU/product',0))
-        insert(con,rows); inserted=len(rows)
-       return {'status':'collected','raw_file':str(p),'raw_hash':hashlib.sha256(r.content).hexdigest(),'url':safe_url,'retrieved_at':now(),'bytes':len(r.content),'observations_inserted':inserted}
-      except requests.RequestException as e: err=str(e); time.sleep(.5*(i+1))
-    return {'status':'unavailable','reason':err,'url':url,'retrieved_at':now()}
+    from .advance import collect_advance
+    return collect_advance(rawdir, con)

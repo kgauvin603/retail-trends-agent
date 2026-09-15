@@ -49,7 +49,12 @@ def valid_contract(result, runid, report_path):
   if not isinstance(part,dict) or part.get('status') not in ('pass','warn','fail') or not isinstance(part.get('reasons'),list) or not all(isinstance(x,str) for x in part['reasons']): return False
  return True
 def safe_for_llm(value):
- if isinstance(value,dict): return {k:safe_for_llm(v) for k,v in value.items() if k not in ('raw_file','raw_hash','run_dir','retrieved_at')}
+ if isinstance(value,dict):
+  cleaned={k:safe_for_llm(v) for k,v in value.items() if k not in ('raw_file','raw_hash','run_dir','retrieved_at')}
+  if 'retrieved_at' in value:
+   try: cleaned['retrieved_at']=datetime.fromisoformat(value['retrieved_at']).isoformat()
+   except (ValueError,TypeError): pass
+  return cleaned
  if isinstance(value,list): return [safe_for_llm(x) for x in value]
  return value
 def prepare_delivery(base,run_dir):
@@ -94,7 +99,8 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   source=json.loads(prior[-1].read_text())['source_status'] if prior else {'replay':{'status':'unavailable','reason':'no prior source snapshot'}}
  else: source=tools.call('collect_data',actor='orchestrator',base=base,con=con,cfg=cfg,replay=False)['source_status']
  calculation=tools.call('calculate_trends',actor='orchestrator',con=con,as_of=as_of or datetime.now(timezone.utc).date().isoformat(),top_n=cfg.get('top_n',10))['calculation']
- handoffs=candidate_inputs(calculation,cfg,source); maximum=min(len(handoffs),int(cfg.get('max_research_candidates',3)))
+ calculation['configuration']={'top_n':cfg.get('top_n',10),'discovery_mode':cfg.get('discovery_mode','watchlist'),'geography':cfg.get('geography','US')}
+ handoffs=candidate_inputs(calculation,cfg,source); maximum=min(len(handoffs),int(cfg.get('max_research_candidates',10)))
  candidate_research=[]
  for handoff in handoffs[:maximum]:
   candidate_research.append({'handoff_digest':hashlib.sha256(json.dumps(handoff,sort_keys=True).encode()).hexdigest(),**tools.call('research_candidate',actor='orchestrator',base=base,handoff=handoff,checkpoint_dir=runtime/'checkpoints')}) if not replay else candidate_research.append({'candidate_id':handoff['configured_candidates'][0]['candidate_id'],'checkpoint':'replay','result':{'status':'replay_no_network'}})

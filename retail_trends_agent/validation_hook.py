@@ -8,6 +8,9 @@ def macro_checks(report):
  m=report.get('macro_context',{}).get('census',{}); samples=m.get('samples',[]); reasons=[]
  if not samples: return ['missing Census macro samples']
  source=report.get('source_status',{}).get('census',{}); raw=source.get('raw_file')
+ if source.get('series') == 'MARTS advance':
+  from .advance import verify_samples
+  return verify_samples(samples)
  try:
   import openpyxl
   book=openpyxl.load_workbook(io.BytesIO(Path(raw).read_bytes()),read_only=True,data_only=True)
@@ -28,13 +31,41 @@ def review(report, con):
     if not required <= present: reasons.append('missing required period sections')
     if not checked.get('as_of'): reasons.append('missing as-of date')
     if not checked.get('limitations'): reasons.append('missing limitations')
+    from .discovery import verify_discovery
+    groups=checked.get('source_status',{}).get('google_shopping_discovery',{}).get('groups',[])
+    discovery_errors=verify_discovery(groups,checked.get('as_of'))
+    from .marketplace import verify_best_sellers
+    from .context_sources import verify_context
+    discovery_errors+=verify_best_sellers(checked.get('source_status',{}).get('amazon_bestsellers',{}))
+    discovery_errors+=verify_context(checked.get('source_status',{}))
+    from .claim_manifest import manifest
+    expected_claims=manifest(checked)
+    if checked.get('evidence_claims',[])!=expected_claims: discovery_errors.append('source claim inventory mismatch')
+    source_errors=discovery_errors+macro_checks(checked)
+    for claim in expected_claims:
+        checks.append({'claim':claim['id'],'status':'fail' if source_errors else 'pass',
+                       'reasons':source_errors or ['Verified against saved source records; source meaning and date retained.'],
+                       'evidence':claim['evidence_urls']})
+    checked['validation']['approved_claim_count']+=sum(c['status']=='pass' for c in checks if c['claim'] in {x['id'] for x in expected_claims})
+    complete_discovery=False
+    if checked.get('configuration',{}).get('discovery_mode')=='source_ranked':
+        top_n=checked['configuration'].get('top_n',10)
+        counts={g['period']:len([r for r in g['rows'] if r['classification']=='product']) for g in groups}
+        if counts:
+            reasons=[r for r in reasons if r!='no eligible non-synthetic evidence/candidates']
+        if required<=set(counts):
+            reasons=[r for r in reasons if r!='missing required period sections']
+        complete_discovery=not discovery_errors and all(counts.get(p,0)>=top_n for p in required)
+        if complete_discovery:
+            reasons=[r for r in reasons if r not in ('no eligible non-synthetic evidence/candidates','missing required period sections')]
+        else: reasons.append('top-'+str(top_n)+' product coverage incomplete for one or more requested windows')
     # Quality guardrails: rendering must say what the source/metric is and never market it as sales.
     dimensions={
-      'accuracy': {'status':'pass' if not any(x['status']=='fail' for x in checks) and not macro_checks(checked) else 'fail','reasons':[r for x in checks for r in x['reasons'] if x['status']=='fail']+macro_checks(checked)},
+      'accuracy': {'status':'pass' if not any(x['status']=='fail' for x in checks) and not macro_checks(checked) and not discovery_errors else 'fail','reasons':[r for x in checks for r in x['reasons'] if x['status']=='fail']+macro_checks(checked)+discovery_errors},
       'completeness': {'status':'pass' if not reasons else 'fail','reasons':reasons},
       'quality': {'status':'pass','reasons':['deterministic rules only; no human/LLM editorial review']}
     }
-    ok=all(x['status']=='pass' for x in dimensions.values()) and any(checked.get('verified_rankings',{}).values())
+    ok=all(x['status']=='pass' for x in dimensions.values()) and (any(checked.get('verified_rankings',{}).values()) or complete_discovery)
     return {'contract_version':1,'ok':ok,'dimensions':dimensions,'report':checked}
 
 def main():

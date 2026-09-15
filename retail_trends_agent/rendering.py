@@ -76,14 +76,21 @@ def render_pdf(dto,path):
  validate_email_output(dto); path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); regular,bold=_font(); styles=getSampleStyleSheet()
  styles.add(ParagraphStyle('TitleNavy',parent=styles['Title'],fontName=bold,fontSize=22,leading=27,textColor=colors.HexColor(NAVY),spaceAfter=8,keepWithNext=True)); styles.add(ParagraphStyle('H2Navy',parent=styles['Heading2'],fontName=bold,fontSize=14,leading=18,textColor=colors.HexColor(NAVY),spaceBefore=15,spaceAfter=6,keepWithNext=True)); styles.add(ParagraphStyle('H3Teal',parent=styles['Heading3'],fontName=bold,fontSize=11,leading=14,textColor=colors.HexColor(TEAL),spaceBefore=10,spaceAfter=4,keepWithNext=True)); styles.add(ParagraphStyle('BodyClean',parent=styles['BodyText'],fontName=regular,fontSize=9.4,leading=14,textColor=colors.HexColor(INK),spaceAfter=5)); styles.add(ParagraphStyle('Small',parent=styles['BodyText'],fontName=regular,fontSize=8.5,leading=12,textColor=colors.HexColor(MUTED),spaceAfter=4)); styles.add(ParagraphStyle('HeaderWhite',parent=styles['BodyText'],fontName=bold,fontSize=9.2,leading=12,textColor=colors.white))
  story=[Paragraph('RETAIL TRENDS',styles['Small']),Paragraph('Weekly briefing',styles['TitleNavy']),Paragraph('APPROVED' if dto['validation']['approved'] else 'PRELIMINARY RESEARCH — NOT APPROVED',styles['H2Navy'])]
- for kind,value in _blocks(dto['report_markdown']):
+ blocks=_blocks(dto['report_markdown'])
+ for block_index,(kind,value) in enumerate(blocks):
   if kind=='h1': continue
   if kind=='h2': story.append(Paragraph(_inline(value,True),styles['H2Navy']))
   elif kind=='h3': story.append(Paragraph(_inline(value,True),styles['H3Teal']))
-  elif kind=='p': story.append(Paragraph(_inline(value,True),styles['BodyClean']))
+  elif kind=='p':
+   paragraph=Paragraph(_inline(value,True),styles['BodyClean'])
+   paragraph.keepWithNext=block_index+1<len(blocks) and blocks[block_index+1][0]=='table'
+   story.append(paragraph)
   elif kind=='list': story.extend(Paragraph('• '+_inline(x,True),styles['BodyClean']) for x in value)
   elif kind=='table':
-   rows=[[Paragraph(_inline(x,True),styles['HeaderWhite'] if n==0 else styles['BodyClean']) for x in row] for n,row in enumerate(value)]; count=max(1,len(value[0])); table=Table(rows,colWidths=[6.6*inch/count]*count,repeatRows=1); table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor(NAVY)),('BACKGROUND',(0,1),(-1,-1),colors.HexColor('#F7FAFB')),('GRID',(0,0),(-1,-1),.35,colors.HexColor('#D9E3E7')),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),7),('RIGHTPADDING',(0,0),(-1,-1),7),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)])); story.append(table)
+   rows=[[Paragraph(_inline(x,True),styles['HeaderWhite'] if n==0 else styles['BodyClean']) for x in row] for n,row in enumerate(value)]; count=max(1,len(value[0]))
+   header=value[0]
+   fractions=([.10,.90] if header==['Rank','Product'] else [.07,.60,.33] if header[0]=='#' else [.60,.20,.20] if header[0]=='Product' and count==3 else [.42,.14,.20,.12,.12] if count==5 else [.28,.72] if header[0]=='Source' else [1/count]*count)
+   table=Table(rows,colWidths=[7.2*inch*f for f in fractions],repeatRows=1,hAlign='LEFT'); table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor(NAVY)),('BACKGROUND',(0,1),(-1,-1),colors.HexColor('#F7FAFB')),('GRID',(0,0),(-1,-1),.35,colors.HexColor('#D9E3E7')),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),7),('RIGHTPADDING',(0,0),(-1,-1),7),('TOPPADDING',(0,0),(-1,-1),6),('BOTTOMPADDING',(0,0),(-1,-1),6)])); story.append(table)
  v=dto['validation']; story.append(Paragraph('Validation verdict',styles['H2Navy'])); rows=[[Paragraph('Dimension',styles['HeaderWhite']),Paragraph('Result and reasons',styles['HeaderWhite'])]]
  for name in ('accuracy','completeness','quality'): rows.append([Paragraph(name.title(),styles['BodyClean']),Paragraph('<b>'+escape(v[name]['status'].upper())+'</b><br/>'+escape('; '.join(v[name]['reasons']) or 'No issues recorded.'),styles['BodyClean'])])
  table=Table(rows,colWidths=[1.35*inch,5.25*inch],repeatRows=1); table.setStyle(TableStyle([('BACKGROUND',(0,0),(-1,0),colors.HexColor(NAVY)),('BACKGROUND',(0,1),(-1,-1),colors.HexColor('#F7FAFB')),('GRID',(0,0),(-1,-1),.35,colors.HexColor('#D9E3E7')),('VALIGN',(0,0),(-1,-1),'TOP'),('LEFTPADDING',(0,0),(-1,-1),8),('RIGHTPADDING',(0,0),(-1,-1),8),('TOPPADDING',(0,0),(-1,-1),7),('BOTTOMPADDING',(0,0),(-1,-1),7)])); story.append(table)

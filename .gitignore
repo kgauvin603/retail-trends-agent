@@ -20,3 +20,5 @@ credentials/
 *.p12
 .runtime/
 runtime/
+data/context/
+data/discovery/

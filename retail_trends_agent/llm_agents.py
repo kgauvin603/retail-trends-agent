@@ -44,7 +44,11 @@ def _urls(output):
 def _call(key,payload,transport=requests.post):
  try: r=transport(BASE,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},json=payload,timeout=REQUEST_TIMEOUT_SECONDS)
  except requests.RequestException as exc: return {'ok':False,'error':'transport_error','error_detail':type(exc).__name__,'requested_model':payload['model']}
- if r.status_code!=200: return {'ok':False,'error':'http_error','http_status':r.status_code,'requested_model':payload['model']}
+ if r.status_code!=200:
+  try: error=r.json().get('error',{})
+  except (ValueError,AttributeError): error={}
+  code=error.get('code') if isinstance(error,dict) else None
+  return {'ok':False,'error':'http_error','http_status':r.status_code,'requested_model':payload['model'],'provider_error_code':code if isinstance(code,str) and len(code)<80 else None}
  try: x=r.json()
  except (ValueError,json.JSONDecodeError): return {'ok':False,'error':'malformed_response_json','requested_model':payload['model']}
  output=x.get('output',[]); urls,web_complete=_urls(output)
@@ -59,7 +63,11 @@ def _call(key,payload,transport=requests.post):
  return {'ok':True,'response_metadata':meta,'result':result,'model_output_text':text}
 def _payload(model,effort,prompt,name,schema,max_output_tokens): return {'model':model,'reasoning':{'effort':effort},'tools':[{'type':'web_search'}],'tool_choice':'required','include':['web_search_call.action.sources'],'max_output_tokens':max_output_tokens,'input':prompt,'text':{'format':{'type':'json_schema','name':name,'strict':True,'schema':schema}}}
 def _research_prompt(digest,evidence): return ('Research the explicitly configured US candidates in the evidence handoff, using hosted web search. You MUST call web_search and return exactly the supplied JSON schema. Return exactly one claim for each period "7", "30", and "365"; use status "unavailable" with a concrete limitation when history is absent. Candidate identity is separate from observed history: never say configured candidates or queries are absent when configured_candidates is nonempty; instead say their candidate-specific history, SKU mapping, or comparable observations are unavailable. Report grounded candidate-level findings only where the evidence supports them; never invent 7/30/365 rankings. Claim text must state metric semantics: search interest is not sales; 24-hour rank change is not longer-period growth; Census macro context is not SKU evidence. Never claim global fastest sellers. Every evidence URL must be returned by web search. For seasonality require two complete annual cycles or say unavailable. Legal status example: "unavailable". Evidence digest: '+digest+' Evidence handoff: '+json.dumps(evidence,sort_keys=True))
-def _validator_prompt(digest,report): return ('Independently web-verify the supplied safe report. You MUST call web_search and return exactly the supplied JSON schema. report_digest must equal '+digest+'. Review every claim ID once with accuracy/completeness/quality enums and reasons. Approve only if every dimension passes and citations are real tool sources. Deterministic failures cannot be overridden. Safe report: '+json.dumps(report,sort_keys=True))
+def _validator_prompt(digest,report): return ('Independently web-verify the supplied safe report. You MUST call web_search and return exactly the supplied JSON schema. report_digest must equal '+digest+'. Review every ID in report.evidence_claims and report.llm_research.result.claims exactly once, including provider-table claims even if LLM research claims are empty. Return one concise reason per claim, with genuine web-source URLs; do not invent IDs. Review the exact report_markdown. Distinguish deterministic verification of saved observations from independent corroboration of dynamic source numbers. If a live page cannot expose its figures, mark those claims warn with that limitation, never pretend verification succeeded. Assess local collector status as a supplied operational assertion, not a publicly verifiable market fact. Approve only if every claim and overall dimension passes and citations are real tool sources. Deterministic failures cannot be overridden. Safe report: '+json.dumps(report,sort_keys=True))
+def expected_validation_ids(report):
+ source=report.get('report',report)
+ if 'evidence_claims' not in source: return None
+ return [c['id'] for c in source['evidence_claims']]+[c['id'] for c in source.get('llm_research',{}).get('result',{}).get('claims',[])]
 def research(base,evidence,transport=requests.post):
  c=config(base); digest=hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest()
  if not c['key'] or c['errors'] or not c['research_effort']: return {'status':'unconfigured','stage':'research','payload_digest':digest,'doctor':doctor(base)}
@@ -73,7 +81,7 @@ def validate(base,report,transport=requests.post):
  if not c['key'] or c['errors']: return {'status':'unconfigured','stage':'validator','report_digest':digest,'doctor':doctor(base)}
  out=_call(c['key'],_payload(VALIDATOR_MODEL,'high',_validator_prompt(digest,report),'retail_validation',_validator_schema(),c.get('validator_max_output_tokens',32000)),transport)
  if out.get('ok'):
-  errors=strict_validator_errors(out['result'],digest)
+  errors=strict_validator_errors(out['result'],digest,expected_validation_ids(report))
   if errors: out.update({'ok':False,'error':'schema_validation_failed','validation_errors':errors})
  return {'status':'ok' if out.get('ok') else 'failed','stage':'validator','report_digest':digest,**out}
 def strict_research_errors(x,urls,configured_candidates=()):
@@ -100,7 +108,7 @@ def strict_research_errors(x,urls,configured_candidates=()):
  if not isinstance(x.get('limitations'),list) or not all(isinstance(i,str) for i in x.get('limitations',[])): errors.append('limitations:must_be_string_array')
  return errors
 def strict_research(x,urls,configured_candidates=()): return not strict_research_errors(x,urls,configured_candidates)
-def strict_validator_errors(x,digest):
+def strict_validator_errors(x,digest,expected_ids=None):
  errors=[]
  if not isinstance(x,dict): return ['root:not_object']
  if set(x)!={'approved','report_digest','claims','accuracy','completeness','quality'}: errors.append('root:unknown_or_missing_fields')
@@ -117,5 +125,7 @@ def strict_validator_errors(x,digest):
   ids.append(c['id'])
   if not isinstance(c['id'],str) or not c['id'] or any(c[k] not in VALIDATION_STATUSES for k in ('accuracy','completeness','quality')) or not isinstance(c['reasons'],list) or not isinstance(c['evidence_urls'],list): errors.append(f'claims[{n}]:invalid')
  if len(ids)!=len(set(ids)): errors.append('claims:duplicate_ids')
+ if expected_ids is not None and (set(ids)!=set(expected_ids) or len(ids)!=len(expected_ids)): errors.append('claims:inventory_coverage_mismatch')
+ if x.get('approved') is True and (any(x.get(k,{}).get('status')!='pass' for k in ('accuracy','completeness','quality')) or any(c.get(k)!='pass' for c in claims for k in ('accuracy','completeness','quality'))): errors.append('approved:nonpassing_verdict')
  return errors
 def strict_validator(x,digest): return not strict_validator_errors(x,digest)
