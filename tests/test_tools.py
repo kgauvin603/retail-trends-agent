@@ -74,3 +74,7 @@ def test_recipient_rendering_preserves_safe_links_tables_and_block_order(tmp_pat
  html=email_html(dto)
  assert '<a href="https://example.test/source"' in html and '<ul ' in html and '<table ' in html and html.index('A paragraph after') < html.index('Seasonal context')
  pdf=render_pdf(dto,tmp_path/'brief.pdf'); assert pdf.read_bytes().startswith(b'%PDF')
+def test_markdown_link_label_is_clickable():
+ from retail_trends_agent.rendering import email_html
+ dto=tools.build_email_output('# R\n[Official source](https://example.test/census)',False,{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['history']},'quality':{'status':'pass','reasons':[]}},[])
+ assert '>Official source</a>' in email_html(dto) and '[Official source]' not in email_html(dto)

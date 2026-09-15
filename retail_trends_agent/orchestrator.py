@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from .core import db, windows
 from .email_delivery import deliver_output
-from .tools import registry, candidate_inputs, build_email_output, email_output_sha
+from .tools import registry, candidate_inputs, build_email_output, email_output_sha, delivery_summary
 
 def atomic(path,obj):
  path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,indent=2)+'\n'); os.replace(tmp,path)
@@ -47,6 +47,24 @@ def safe_for_llm(value):
  if isinstance(value,dict): return {k:safe_for_llm(v) for k,v in value.items() if k not in ('raw_file','raw_hash','run_dir','retrieved_at')}
  if isinstance(value,list): return [safe_for_llm(x) for x in value]
  return value
+def prepare_delivery(base,run_dir):
+ """Rebuild the immutable recipient DTO from saved evidence and re-review it.
+
+ This intentionally performs no collection or Sol research.  It exists for a
+ presentation-only repair where the exact reader-facing Markdown must be bound
+ to a fresh Astra review before any delivery artifact is made.
+ """
+ from .cli import markdown
+ base=Path(base); out=Path(run_dir); deterministic=json.loads((out/'validation.json').read_text()); research=json.loads((out/'research.json').read_text())
+ final=deterministic.get('report',research); runid=final.get('run_id',research.get('run_id'))
+ final['orchestration']={'run_id':runid,'source_status':final.get('source_status',research.get('source_status',{})),'validator':deterministic.get('dimensions',{}),'released':False}
+ delivered=markdown(final); delivered_sha=hashlib.sha256(delivered.encode()).hexdigest()
+ reviewed=registry().call('validate_report',actor='orchestrator',base=base,report={'report_markdown':delivered,'report':safe_for_llm(final)},deterministic=deterministic,allow_llm=research.get('llm_research',{}).get('status')=='ok')['llm_validation']
+ astra=reviewed.get('result',{}); astra_ok=reviewed.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==reviewed.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
+ final['llm_validation']=reviewed; final['orchestration']['validated_markdown_sha256']=delivered_sha; final['orchestration']['released']=bool(deterministic.get('ok') and astra_ok)
+ dimensions,claims=delivery_summary(deterministic,reviewed,final['orchestration']['released']); dto=build_email_output(delivered,final['orchestration']['released'],dimensions,claims); final['orchestration']['email_output_sha256']=email_output_sha(dto)
+ atomic(out/'final.json',final); atomic(out/'output.json',dto); (out/'final.md').write_text(dto['report_markdown']); atomic(out/'status.json',{'run_id':runid,'status':'approved' if final['orchestration']['released'] else 'incomplete','source_status':final['orchestration']['source_status'],'validator_error':deterministic.get('error'),'llm_validator_status':reviewed.get('status')})
+ return {'run_dir':str(out),'status':'approved' if final['orchestration']['released'] else 'incomplete','email_output_sha256':final['orchestration']['email_output_sha256']}
 def research_handoff(report, cfg):
  """Safe, explicit candidate and coverage contract for web research."""
  names=list(cfg.get('products',[])); observed=report.get('candidates',[])
@@ -88,10 +106,9 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
  delivered_markdown_sha=hashlib.sha256(delivered_markdown.encode()).hexdigest()
  validated=tools.call('validate_report',actor='orchestrator',base=base,report={'report_markdown':delivered_markdown,'report':safe_for_llm(final)},deterministic=result,allow_llm=not replay and report.get('llm_research',{}).get('status')=='ok'); llm_v=validated['llm_validation']; final['llm_validation']=llm_v
  astra=llm_v.get('result',{}); astra_ok=llm_v.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==llm_v.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
- final['orchestration']['validated_markdown_sha256']=delivered_markdown_sha; final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
+ final['orchestration']['validated_markdown_sha256']=delivered_markdown_sha; final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final)
  status='approved' if final['orchestration']['released'] else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error'),'llm_validator_status':llm_v.get('status')});
- body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
- dimensions=result.get('dimensions',{}); dimensions={d:dimensions.get(d,{'status':'fail','reasons':['validator contract unavailable']}) for d in ('accuracy','completeness','quality')}; claim_reasons=[{'id':x.get('claim','deterministic'),'reasons':x.get('reasons',[])} for x in result.get('report',{}).get('validation',{}).get('checks',[])]; dto=build_email_output(delivered_markdown,final['orchestration']['released'],dimensions,claim_reasons); output_sha=email_output_sha(dto); final['orchestration']['email_output_sha256']=output_sha; atomic(out/'final.json',final)
+ dimensions,claim_reasons=delivery_summary(result,llm_v,final['orchestration']['released']); dto=build_email_output(delivered_markdown,final['orchestration']['released'],dimensions,claim_reasons); output_sha=email_output_sha(dto); final['orchestration']['email_output_sha256']=output_sha; atomic(out/'output.json',dto); atomic(out/'final.json',final); (out/'final.md').write_text(dto['report_markdown'])
  delivery=tools.call('send_report',actor='orchestrator',sender=lambda:deliver_output(base,runid,status,dto,dry_run=email_dry_run,expected_sha=output_sha))['delivery']; atomic(out/'delivery.json',delivery)
  if status=='approved':
   atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))

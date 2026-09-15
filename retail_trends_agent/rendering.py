@@ -13,6 +13,7 @@ from .tools import validate_email_output
 
 NAVY='#17324D'; TEAL='#008C95'; INK='#243746'; MUTED='#5F6B75'
 _URL=re.compile(r'(?<!["\'>])(https?://[^\s<>()]+)')
+_MD_LINK=re.compile(r'\[([^\]]+)\]\((https?://[^\s<>()]+)\)')
 _BOLD=re.compile(r'\*\*(.+?)\*\*'); _ITALIC=re.compile(r'(?<!\*)\*([^*]+)\*(?!\*)')
 def _lines(markdown): return [x.rstrip() for x in markdown.splitlines()]
 def _url(url): return url if re.fullmatch(r'https?://[^\s<>"\']+',url) else None
@@ -21,6 +22,7 @@ def _inline(text,pdf=False):
  def link(m):
   url=_url(m.group(1)); label=escape(url) if url else m.group(1)
   return (f'<link href="{url}" color="{TEAL}">{label}</link>' if pdf else f'<a href="{url}" style="color:{TEAL};text-decoration:underline">{label}</a>') if url else label
+ value=_MD_LINK.sub(lambda m:(f'<link href="{m.group(2)}" color="{TEAL}">{m.group(1)}</link>' if pdf else f'<a href="{m.group(2)}" style="color:{TEAL};text-decoration:underline">{m.group(1)}</a>') if _url(m.group(2)) else m.group(1),value)
  return _URL.sub(link,value)
 def _is_table(lines,i): return i+1<len(lines) and '|' in lines[i] and re.fullmatch(r'\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)+\|?\s*',lines[i+1]) is not None
 def _table_rows(lines,i):

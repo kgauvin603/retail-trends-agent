@@ -57,7 +57,7 @@ def build_report(calculation,source_status,candidate_research,run_id):
  claims=[]; seasons=[]
  for item in candidate_research:
   result=item.get('result',{}).get('result',{})
-  for claim in result.get('claims',[]): claims.append({**claim,'id':item.get('candidate_id','candidate')+'-'+claim.get('id','claim'),'text':item.get('candidate_id','candidate')+': '+claim.get('text','')})
+  for claim in result.get('claims',[]): claims.append({**claim,'candidate_id':item.get('candidate_id','candidate'),'id':item.get('candidate_id','candidate')+'-'+claim.get('id','claim')})
   if result.get('seasonality'):
    season=result['seasonality']; seasons.append({'candidate_id':item.get('candidate_id'),'status':season.get('status'),'text':season.get('text',''),'evidence_urls':season.get('evidence_urls',[]),'limitations':season.get('limitations',[])})
  report['llm_research']={'status':'ok' if candidate_research and all(x.get('result',{}).get('status')=='ok' for x in candidate_research) else 'failed','result':{'claims':claims,'seasonality':{'status':'unavailable','text':'See per-candidate seasonality findings below.','evidence_urls':[],'limitations':[]}}}; report['candidate_seasonality']=seasons
@@ -73,6 +73,22 @@ def build_email_output(markdown,approved,dimensions,claim_reasons):
  """Strict generated-output DTO. No agent state, raw evidence, or transport metadata."""
  dto={'report_markdown':markdown,'validation':{'approved':bool(approved),'accuracy':dimensions.get('accuracy',{}),'completeness':dimensions.get('completeness',{}),'quality':dimensions.get('quality',{}),'claim_reasons':claim_reasons}}
  validate_email_output(dto); return dto
+def delivery_summary(deterministic,llm_validation,released):
+ """Clean, conservative union of deterministic and independent Astra verdicts."""
+ base=deterministic.get('dimensions',{}) if isinstance(deterministic,dict) else {}
+ model=(llm_validation or {}).get('result',{}) if isinstance(llm_validation,dict) else {}
+ model_ok=isinstance(model,dict) and (llm_validation or {}).get('status')=='ok'
+ rank={'pass':0,'warn':1,'fail':2}; dimensions={}
+ for name in ('accuracy','completeness','quality'):
+  local=base.get(name,{'status':'fail','reasons':['deterministic validator contract unavailable']})
+  remote=model.get(name,{'status':'fail','reasons':['independent Astra review unavailable']}) if model_ok else {'status':'fail','reasons':['independent Astra review unavailable']}
+  status=max((local.get('status','fail'),remote.get('status','fail')),key=lambda x:rank.get(x,2))
+  reasons=list(local.get('reasons',[]))+['Independent Astra: '+x for x in remote.get('reasons',[])]
+  dimensions[name]={'status':status,'reasons':reasons}
+ claims=[]
+ for x in deterministic.get('report',{}).get('validation',{}).get('checks',[]) if isinstance(deterministic,dict) else []: claims.append({'id':x.get('claim','deterministic'),'reasons':list(x.get('reasons',[]))})
+ for x in model.get('claims',[]) if model_ok and isinstance(model.get('claims',[]),list) else []: claims.append({'id':x.get('id','astra_claim'),'reasons':['Independent Astra: '+r for r in x.get('reasons',[])]})
+ return dimensions,claims
 def email_output_sha(dto):
  validate_email_output(dto); return sha(dto)
 def validate_email_output(dto):
