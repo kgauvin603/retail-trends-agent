@@ -1,5 +1,5 @@
 """Standalone validator hook contract: JSON in/out, deterministic and fail-closed."""
-import argparse, json, sys
+import argparse, json, sys, hashlib
 from pathlib import Path
 from .core import db
 from .validate import validate
@@ -28,6 +28,7 @@ def review(report, con):
 
 def main():
  p=argparse.ArgumentParser(); p.add_argument('--db',required=True); p.add_argument('--report',required=True); a=p.parse_args()
- try: print(json.dumps(review(json.loads(Path(a.report).read_text()),db(a.db))))
+ try:
+  raw=Path(a.report).read_bytes(); result=review(json.loads(raw),db(a.db)); result['input_sha256']=hashlib.sha256(raw).hexdigest(); print(json.dumps(result))
  except Exception as e: print(json.dumps({'contract_version':1,'ok':False,'error':'validator exception: '+type(e).__name__})); return 2
 if __name__=='__main__': main()

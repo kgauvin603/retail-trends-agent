@@ -40,7 +40,7 @@ Official references: [Census API](https://api.census.gov/data/timeseries/eits/mr
 
 `retail-trends run` locks against overlap, collects only configured/accessible sources, writes atomic per-run files under ignored `runtime/runs/`, then invokes `retail_trends_agent.validation_hook` as a separate JSON subprocess with a 60-second bounded timeout. The hook checks deterministic accuracy (math, windows, hashes, provenance and semantics), completeness (periods, seasonality, dates, coverage and limitations), and rule-based presentation quality. It fails closed on a crash, timeout, malformed contract, no data, or failed mandatory check. A period may pass independently; incomplete 30/365 history never invalidates a supported 7-day result. `runtime/last-good.*` changes only for approved runs.
 
-The supplied user-systemd template runs Mondays at **12:00 America/New_York**, DST-aware, and has `Persistent=true` (one catch-up run after a missed timer opportunity). Install only if a user manager is available:
+The supplied user-systemd template runs Mondays at **12:00 America/New_York**, DST-aware, and has `Persistent=true` (one catch-up run after a missed timer opportunity). It requires a persistent user manager (`loginctl show-user opc -p Linger` must be `Linger=yes`) or an administrator-supported equivalent; do not enable linger merely for this app. Install only when that prerequisite is already satisfied:
 
 ```bash
 mkdir -p ~/.config/systemd/user

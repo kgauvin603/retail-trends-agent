@@ -1,5 +1,5 @@
 """Locked weekly orchestration. A report is released only after separate hook approval."""
-import fcntl, json, os, subprocess, sys, uuid
+import fcntl, json, os, subprocess, sys, uuid, hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 from .core import db, research
@@ -7,6 +7,15 @@ from .providers import doctor, collect_census
 
 def atomic(path,obj):
  path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,indent=2)+'\n'); os.replace(tmp,path)
+def valid_contract(result, runid, report_path):
+ if not isinstance(result,dict) or result.get('contract_version')!=1 or not isinstance(result.get('ok'),bool): return False
+ if result.get('input_sha256') != hashlib.sha256(Path(report_path).read_bytes()).hexdigest(): return False
+ report=result.get('report'); dims=result.get('dimensions')
+ if not isinstance(report,dict) or report.get('run_id')!=runid or not isinstance(dims,dict): return False
+ for name in ('accuracy','completeness','quality'):
+  part=dims.get(name)
+  if not isinstance(part,dict) or part.get('status') not in ('pass','warn','fail') or not isinstance(part.get('reasons'),list) or not all(isinstance(x,str) for x in part['reasons']): return False
+ return True
 def run(base, as_of=None, timeout=60):
  from .cli import markdown
  base=Path(base); runtime=base/'runtime'; runtime.mkdir(exist_ok=True); lock=runtime/'weekly.lock'; fd=open(lock,'w')
@@ -21,7 +30,7 @@ def run(base, as_of=None, timeout=60):
  else:
   try: result=json.loads(proc.stdout)
   except json.JSONDecodeError: result={'ok':False,'error':'validator malformed output'}
-  if proc.returncode or not isinstance(result,dict) or result.get('contract_version')!=1: result={'ok':False,'error':'validator crash or malformed contract'}
+  if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
  atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':bool(result.get('ok'))}; atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
  status='approved' if result.get('ok') else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error')});
  if status=='approved':

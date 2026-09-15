@@ -28,6 +28,11 @@ def test_crash_timeout_and_malformed_fail_closed(tmp_path,monkeypatch):
  assert orchestrator.run(tmp_path)['status']=='incomplete'
  monkeypatch.setattr(orchestrator.subprocess,'run',lambda *a,**k:type('P',(),{'stdout':'not json','returncode':0})())
  assert orchestrator.run(tmp_path)['status']=='incomplete'
+def test_arbitrary_json_contract_fails(tmp_path,monkeypatch):
+ (tmp_path/'data').mkdir(); monkeypatch.setattr(orchestrator,'collect_census',lambda *a,**k:{'status':'unavailable'})
+ fake={'contract_version':1,'ok':True,'dimensions':{'accuracy':{'status':'pass','reasons':[]}},'report':{}}
+ monkeypatch.setattr(orchestrator.subprocess,'run',lambda *a,**k:type('P',(),{'stdout':json.dumps(fake),'returncode':0})())
+ assert orchestrator.run(tmp_path)['status']=='incomplete'
 def test_dst_template():
  text=Path('schedule/retail-trends-weekly.timer').read_text()
  assert 'Mon *-*-* 12:00:00 America/New_York' in text and 'Persistent=true' in text
