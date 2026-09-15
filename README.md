@@ -42,6 +42,8 @@ Each run attempts the documented Census API when configured, public Google Trend
 
 `retail-trends email-doctor` reports only SMTP configured/missing field names. `retail-trends email-dry-run RUNTIME_RUN_DIR` writes a safe `.eml` without sending. Sending occurs after validation only when an existing authenticated relay has `SMTP_HOST`, `SMTP_PORT`, `SMTP_SENDER`, `SMTP_USERNAME`, and `SMTP_PASSWORD`; STARTTLS/SSL verifies certificates. The two authorized recipients are fixed in runtime code, attachments are HTML/Markdown/validation JSON only, and SMTP acceptance is not claimed to be inbox delivery.
 
+Delivery is additionally fail-closed: set `DELIVERY_ENABLED=1` only in the production local dotenv, remove `runtime/DELIVERY_PAUSED` only after review, and require an approved useful report. Incomplete, synthetic, stale/failed-quality, replay, and dry-run workflows do not create SMTP transports or send attachments. Test projects never inherit the parent dotenv and test sockets are blocked.
+
 ## Weekly orchestration
 
 `retail-trends run` locks against overlap, collects only configured/accessible sources, writes atomic per-run files under ignored `runtime/runs/`, then invokes `retail_trends_agent.validation_hook` as a separate JSON subprocess with a 60-second bounded timeout. The hook checks deterministic accuracy (math, windows, hashes, provenance and semantics), completeness (periods, seasonality, dates, coverage and limitations), and rule-based presentation quality. It fails closed on a crash, timeout, malformed contract, no data, or failed mandatory check. A period may pass independently; incomplete 30/365 history never invalidates a supported 7-day result. `runtime/last-good.*` changes only for approved runs.

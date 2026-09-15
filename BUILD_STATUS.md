@@ -42,3 +42,9 @@
 - Existing authenticated SMTP relay configuration is now complete. A live STARTTLS run authenticated and received SMTP acceptance for both authorized recipients; acceptance is not inbox-delivery confirmation.
 - The sent message was explicitly **INCOMPLETE** because live evidence did not establish verified product trend periods. Its `.eml` attachment bundle passed checks for credentials, raw paths, and raw evidence/log content.
 - Minimal cron-like environment (`HOME=/home/opc`, no inherited GitHub token) reports SMTP configured; the existing Monday noon CRON_TZ job will run the same validation-before-delivery path.
+
+## Delivery containment — 2026-09-15 UTC
+
+- Delivery is paused by ignored `runtime/DELIVERY_PAUSED`; cron remains installed but the app returns `paused` before SMTP construction.
+- Root cause fixed: tests invoked orchestration on temporary projects while SMTP config inherited the parent production dotenv. Temporary projects are now hermetic, tests deny all sockets, delivery requires explicit `DELIVERY_ENABLED`, and incomplete/failed-quality runs are suppressed before attachments or SMTP.
+- Restoration remains manual: remove the pause flag only after setting explicit production `DELIVERY_ENABLED=1` and verifying a useful approved report.

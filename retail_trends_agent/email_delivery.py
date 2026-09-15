@@ -11,13 +11,20 @@ def dotenv(path):
     k,v=line.split('=',1); d[k.strip()]=v.strip().strip('"').strip("'")
  return d
 def config(base):
- d=dotenv(Path(base)/'.env'); d={**dotenv('/home/opc/Projects/.env'),**d}; keys=('SMTP_HOST','SMTP_PORT','SMTP_SENDER','SMTP_USERNAME','SMTP_PASSWORD')
+ base=Path(base).resolve(); production=base==Path('/home/opc/Projects/retail-trends-agent')
+ d=dotenv(base/'.env')
+ # Parent dotenv is production-only; temporary/test projects are hermetic.
+ if production: d={**dotenv('/home/opc/Projects/.env'),**d}
+ keys=('SMTP_HOST','SMTP_PORT','SMTP_SENDER','SMTP_USERNAME','SMTP_PASSWORD','DELIVERY_ENABLED')
  out={k:d.get(k,'') for k in (*keys,'SMTP_TLS_MODE')}; out['SMTP_TLS_MODE']=out['SMTP_TLS_MODE'] or 'starttls'; return out,[k for k in keys if not out.get(k)]
 def doctor(base):
  d,missing=config(base); return {'configured':not missing,'missing':missing,'tls_mode':d.get('SMTP_TLS_MODE','starttls'),'recipients_count':2}
 def deliver(base, runid, status, html, md, validation, dry_run=False):
  d,missing=config(base)
  if missing:return {'status':'unconfigured','missing':missing}
+ if (Path(base)/'runtime/DELIVERY_PAUSED').exists(): return {'status':'paused','reason':'runtime_delivery_pause'}
+ if status!='approved': return {'status':'suppressed','reason':'incomplete_or_failed_quality'}
+ if d.get('DELIVERY_ENABLED','').lower() not in ('1','true','yes'): return {'status':'disabled','reason':'explicit_delivery_opt_in_required'}
  # Attachments may not contain raw provider paths, credentials, or host diagnostics.
  for forbidden in ('/home/','raw_file','SMTP_','GITHUB_TOKEN','password'):
   if forbidden.lower() in (html+md+validation).lower(): return {'status':'failed','reason':'attachment_safety_check','ambiguous':False}
