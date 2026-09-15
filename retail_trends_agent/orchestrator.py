@@ -19,6 +19,10 @@ def valid_contract(result, runid, report_path):
   part=dims.get(name)
   if not isinstance(part,dict) or part.get('status') not in ('pass','warn','fail') or not isinstance(part.get('reasons'),list) or not all(isinstance(x,str) for x in part['reasons']): return False
  return True
+def safe_for_llm(value):
+ if isinstance(value,dict): return {k:safe_for_llm(v) for k,v in value.items() if k not in ('raw_file','raw_hash','run_dir','retrieved_at')}
+ if isinstance(value,list): return [safe_for_llm(x) for x in value]
+ return value
 def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
  from .cli import markdown
  base=Path(base); runtime=base/'runtime'; runtime.mkdir(exist_ok=True); lock=runtime/'weekly.lock'; fd=open(lock,'w')
@@ -30,7 +34,7 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)[-1]; source=json.loads(prior.read_text())['source_status']
  else: source={'census':collect_census(base/'data'/'live',con),'google_trends_historical':collect_google_historical(base/'data'/'live',con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
  report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); report['macro_context']={'census':{'status':source['census'].get('status'),'observations':source['census'].get('observations_inserted',0),'latest_period':source['census'].get('latest_period'),'samples':source['census'].get('sample_cells',[]),'source_url':source['census'].get('url'),'retrieved_at':source['census'].get('retrieved_at'),'label':'US monthly category macro context; not product ranking evidence'}}; atomic(out/'research.json',report)
- llm_r=llm_research(base,{'as_of':report['as_of'],'source_status':source,'macro_context':report['macro_context']}); report['llm_research']=llm_r; atomic(out/'research.json',report)
+ llm_r={'status':'replay_no_network'} if replay else llm_research(base,safe_for_llm({'as_of':report['as_of'],'source_status':source,'macro_context':report['macro_context']})); report['llm_research']=llm_r; atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
  except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}
@@ -38,9 +42,11 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   try: result=json.loads(proc.stdout)
   except json.JSONDecodeError: result={'ok':False,'error':'validator malformed output'}
   if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
- atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':bool(result.get('ok'))}; atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
- llm_v=llm_validate(base,hashlib.sha256((out/'final.json').read_bytes()).hexdigest()); final['llm_validation']=llm_v; atomic(out/'final.json',final)
- status='approved' if result.get('ok') else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error')});
+ atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':False}; atomic(out/'final.json',final)
+ llm_v={'status':'replay_no_network'} if replay else llm_validate(base,safe_for_llm(final)); final['llm_validation']=llm_v
+ astra=llm_v.get('result',{}); astra_ok=llm_v.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==llm_v.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
+ final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
+ status='approved' if final['orchestration']['released'] else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error'),'llm_validator_status':llm_v.get('status')});
  body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
  safe_validation={'contract_version':result.get('contract_version'),'ok':result.get('ok'),'dimensions':result.get('dimensions',{}),'status':status}
  delivery=deliver(base,runid,status,body,markdown(final),json.dumps(safe_validation,indent=2),dry_run=email_dry_run); atomic(out/'delivery.json',delivery)
