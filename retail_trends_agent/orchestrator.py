@@ -10,6 +10,31 @@ from .llm_agents import research as llm_research, validate as llm_validate
 
 def atomic(path,obj):
  path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,indent=2)+'\n'); os.replace(tmp,path)
+def utcnow(): return datetime.now(timezone.utc).isoformat()
+def start_detached(base, as_of=None, validator_timeout=60, email_dry_run=True, replay=False):
+ """Launch a future slow run outside a short interactive shell; never embeds secrets."""
+ base=Path(base).resolve(); jobs=base/'runtime'/'jobs'; jobs.mkdir(parents=True,exist_ok=True)
+ jobid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
+ job=jobs/(jobid+'.json'); log=jobs/(jobid+'.log')
+ cmd=[sys.executable,'-m','retail_trends_agent.job_runner','--project',str(base),'--job',str(job),'--validator-timeout',str(validator_timeout)]
+ if as_of: cmd.extend(['--as-of',as_of])
+ if email_dry_run: cmd.append('--email-dry-run')
+ if replay: cmd.append('--replay')
+ atomic(job,{'job_id':jobid,'status':'starting','created_at':utcnow(),'pid':None,'log_file':str(log.relative_to(base)),'email_dry_run':email_dry_run,'replay':replay})
+ with log.open('a') as stream:
+  proc=subprocess.Popen(cmd,cwd=base,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True,close_fds=True)
+ atomic(job,{'job_id':jobid,'status':'running','created_at':utcnow(),'pid':proc.pid,'log_file':str(log.relative_to(base)),'email_dry_run':email_dry_run,'replay':replay})
+ return {'job_id':jobid,'pid':proc.pid,'status':'running','log_file':str(log.relative_to(base))}
+def job_status(base,jobid):
+ base=Path(base).resolve(); p=base/'runtime'/'jobs'/(jobid+'.json')
+ if not p.exists(): return {'status':'not_found','job_id':jobid}
+ x=json.loads(p.read_text()); pid=x.get('pid')
+ if x.get('status')=='running' and isinstance(pid,int):
+  try: os.kill(pid,0)
+  except ProcessLookupError: x['process_alive']=False
+  except PermissionError: x['process_alive']='unknown'
+  else: x['process_alive']=True
+ return x
 def valid_contract(result, runid, report_path):
  if not isinstance(result,dict) or result.get('contract_version')!=1 or not isinstance(result.get('ok'),bool): return False
  if result.get('input_sha256') != hashlib.sha256(Path(report_path).read_bytes()).hexdigest(): return False

@@ -38,6 +38,15 @@ def test_dst_template():
  assert 'Mon *-*-* 12:00:00 America/New_York' in text and 'Persistent=true' in text
  cron=Path('schedule/retail-trends-weekly.crontab').read_text()
  assert 'CRON_TZ=America/New_York' in cron and '0 12 * * 1 cd /home/opc/Projects/retail-trends-agent &&' in cron and '--project /home/opc/Projects/retail-trends-agent run' in cron
+def test_detached_runner_records_pid_log_and_uses_new_session(tmp_path,monkeypatch):
+ seen={}
+ class P: pid=4242
+ def popen(cmd,**kwargs): seen.update(cmd=cmd,kwargs=kwargs); return P()
+ monkeypatch.setattr(orchestrator.subprocess,'Popen',popen)
+ x=orchestrator.start_detached(tmp_path,'2025-01-15')
+ assert x['pid']==4242 and x['status']=='running' and seen['kwargs']['start_new_session'] is True
+ saved=orchestrator.job_status(tmp_path,x['job_id'])
+ assert saved['pid']==4242 and saved['log_file'].startswith('runtime/jobs/') and 'job_runner' in ' '.join(seen['cmd'])
 def test_macro_tamper_fails_closed(tmp_path):
  import openpyxl, io
  from retail_trends_agent.validation_hook import macro_checks
