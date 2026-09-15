@@ -4,7 +4,7 @@ import html
 from datetime import datetime, timezone
 from pathlib import Path
 from .core import db, research
-from .providers import doctor, collect_census, collect_google_rss, collect_amazon_movers
+from .providers import doctor, collect_census, collect_google_rss, collect_google_historical, collect_amazon_movers
 from .email_delivery import deliver
 
 def atomic(path,obj):
@@ -18,13 +18,13 @@ def valid_contract(result, runid, report_path):
   part=dims.get(name)
   if not isinstance(part,dict) or part.get('status') not in ('pass','warn','fail') or not isinstance(part.get('reasons'),list) or not all(isinstance(x,str) for x in part['reasons']): return False
  return True
-def run(base, as_of=None, timeout=60):
+def run(base, as_of=None, timeout=60, email_dry_run=False):
  from .cli import markdown
  base=Path(base); runtime=base/'runtime'; runtime.mkdir(exist_ok=True); lock=runtime/'weekly.lock'; fd=open(lock,'w')
  try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except BlockingIOError: return {'status':'overlap','exit_code':3,'reason':'another run holds lock'}
  runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]; out=runtime/'runs'/runid; out.mkdir(parents=True); con=db(base/'data'/'retail.sqlite')
- source={'census':collect_census(base/'data'/'live',con),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
+ cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else {'products':[],'geography':'US'}; source={'census':collect_census(base/'data'/'live',con),'google_trends_historical':collect_google_historical(base/'data'/'live',con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
  report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
@@ -37,7 +37,7 @@ def run(base, as_of=None, timeout=60):
  status='approved' if result.get('ok') else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error')});
  body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
  safe_validation={'contract_version':result.get('contract_version'),'ok':result.get('ok'),'dimensions':result.get('dimensions',{}),'status':status}
- delivery=deliver(base,runid,status,body,markdown(final),json.dumps(safe_validation,indent=2),dry_run=False); atomic(out/'delivery.json',delivery)
+ delivery=deliver(base,runid,status,body,markdown(final),json.dumps(safe_validation,indent=2),dry_run=email_dry_run); atomic(out/'delivery.json',delivery)
  if status=='approved':
   atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))
  fd.close()

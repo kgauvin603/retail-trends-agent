@@ -25,6 +25,12 @@ def collect_google_rss(rawdir):
    if title: terms.append({'term':title,'classification':'fresh search/news discovery signal; not retail sales or comparable ranking','url':item.findtext('link') or url})
   return {'status':'collected','url':url,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'discovery_signals':terms[:50],'excluded_from_rankings':True}
  except Exception as e: return {'status':'blocked','url':url,'reason':type(e).__name__,'retrieved_at':now()}
+def collect_google_historical(rawdir, con, products, geography='US'):
+ """Official Trends API alpha only; no undocumented UI endpoint is automated."""
+ key=os.getenv('GOOGLE_TRENDS_API_KEY') or os.getenv('GOOGLE_TRENDS_ACCESS_TOKEN')
+ if not key:
+  return {'status':'unconfigured','url':'https://developers.google.com/search/apis/trends','reason':'official Trends API is alpha; no GOOGLE_TRENDS_API_KEY or GOOGLE_TRENDS_ACCESS_TOKEN configured','required_access':'approved Google Trends API alpha credential and documented endpoint access','tracked_candidates':products,'geography':geography}
+ return {'status':'blocked','url':'https://developers.google.com/search/apis/trends','reason':'configured alpha credential detected but no published stable endpoint contract is hardcoded; supply documented approved endpoint configuration','tracked_candidates':products,'geography':geography}
 def collect_amazon_movers(rawdir):
  url='https://www.amazon.com/gp/movers-and-shakers'
  try:
