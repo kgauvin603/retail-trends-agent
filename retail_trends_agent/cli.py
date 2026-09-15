@@ -4,7 +4,7 @@ from .core import db, import_csv, import_google_trends, import_amazon_snapshot, 
 from .providers import doctor, collect_census
 from .validate import validate
 from .orchestrator import run as orchestrated_run, start_detached, job_status
-from .email_delivery import doctor as email_doctor, deliver
+from .email_delivery import doctor as email_doctor, deliver, live_test_delivery
 from .llm_agents import doctor as llm_doctor
 def root(p): return Path(p).resolve()
 def dump(obj, path):
@@ -26,7 +26,7 @@ def main():
  sub.add_parser('doctor'); c=sub.add_parser('collect'); c.add_argument('--source',default='census'); i=sub.add_parser('import'); i.add_argument('csv'); i.add_argument('--source',required=True,choices=['csv','google_trends','amazon_movers','circana','niq','similarweb']); i.add_argument('--product'); i.add_argument('--geography',default='US'); i.add_argument('--synthetic',action='store_true')
  r=sub.add_parser('research'); r.add_argument('--as-of',default=now()[:10]); r.add_argument('--top-n',type=int); r.add_argument('--geography'); r.add_argument('--products',help='comma-separated watchlist override'); r.add_argument('--out',default='reports/research.json')
  v=sub.add_parser('validate'); v.add_argument('report'); v.add_argument('--out',default='reports/validated.json'); q=sub.add_parser('report'); q.add_argument('report'); q.add_argument('--out',default='reports/report.md'); z=sub.add_parser('run'); z.add_argument('--as-of'); z.add_argument('--validator-timeout',type=int,default=60); z.add_argument('--email-dry-run',action='store_true'); z.add_argument('--replay',action='store_true'); e=sub.add_parser('email-doctor'); l=sub.add_parser('llm-doctor'); m=sub.add_parser('email-dry-run'); m.add_argument('run_dir')
- b=sub.add_parser('run-detached'); b.add_argument('--as-of'); b.add_argument('--validator-timeout',type=int,default=60); b.add_argument('--replay',action='store_true'); h=sub.add_parser('run-status'); h.add_argument('job_id')
+ b=sub.add_parser('run-detached'); b.add_argument('--as-of'); b.add_argument('--validator-timeout',type=int,default=60); b.add_argument('--replay',action='store_true'); h=sub.add_parser('run-status'); h.add_argument('job_id'); t=sub.add_parser('live-test-email'); t.add_argument('run_dir'); t.add_argument('--send',action='store_true')
  a=p.parse_args(); base=root(a.project); (base/'data').mkdir(parents=True,exist_ok=True); con=db(base/'data'/'retail.sqlite'); cfg=json.loads((base/a.config).read_text()) if (base/a.config).exists() else {}
  if a.cmd=='doctor': print(json.dumps(doctor(),indent=2))
  elif a.cmd=='collect': print(json.dumps(collect_census(base/'data'/'live',con) if a.source=='census' else {'status':'unavailable','reason':'supported CSV import required','source':a.source},indent=2))
@@ -47,5 +47,7 @@ def main():
  elif a.cmd=='llm-doctor': print(json.dumps(llm_doctor(base),indent=2))
  elif a.cmd=='email-dry-run':
   rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); result=json.loads((rd/'validation.json').read_text()); x=deliver(base,final['run_id'],final['orchestration']['released'] and 'approved' or 'incomplete','<html><body>Retail trends diagnostic</body></html>',markdown(final),json.dumps(result),True); print(json.dumps(x));
+ elif a.cmd=='live-test-email':
+  rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); deterministic=json.loads((rd/'validation.json').read_text()); astra=final.get('llm_validation',{}); validation={'run_id':final['run_id'],'as_of':final['as_of'],'released':final.get('orchestration',{}).get('released',False),'deterministic_validation':{k:deterministic.get(k) for k in ('contract_version','ok','input_sha256','dimensions','error') if k in deterministic},'astra_validation':{k:astra.get(k) for k in ('status','stage','error','validation_errors','report_digest','response_metadata','result','reason') if k in astra}}; x=live_test_delivery(base,final['run_id'],final['as_of'],bool(final.get('orchestration',{}).get('released')),markdown(final),json.dumps(validation,indent=2),not a.send,astra.get('status','not_recorded')); print(json.dumps(x))
  else: Path(base/a.out).parent.mkdir(parents=True,exist_ok=True); Path(base/a.out).write_text(markdown(json.loads(Path(a.report).read_text()))); print(base/a.out)
 if __name__=='__main__': main()

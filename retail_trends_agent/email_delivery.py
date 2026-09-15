@@ -1,5 +1,5 @@
 """Authenticated SMTP relay only; no daemon, no DNS changes, no blind resend."""
-import os, ssl, smtplib, hashlib
+import os, ssl, smtplib, hashlib, json
 from email.message import EmailMessage
 from pathlib import Path
 RECIPIENTS=('keithggauvin@gmail.com','keith.gauvin@oracle.com')
@@ -38,3 +38,33 @@ def deliver(base, runid, status, html, md, validation, dry_run=False):
   client.login(d['SMTP_USERNAME'],d['SMTP_PASSWORD']); refused=client.send_message(msg); client.quit(); return {'status':'accepted' if not refused else 'partial','accepted':[x for x in RECIPIENTS if x not in refused],'refused':sorted(refused),'inbox_delivery_not_verified':True}
  except smtplib.SMTPAuthenticationError as e:return {'status':'failed','reason':'authentication_rejected','smtp_code':e.smtp_code,'ambiguous':False}
  except Exception as e:return {'status':'failed','reason':type(e).__name__,'ambiguous':True}
+def _safe_attachments(html, md, validation):
+ for forbidden in ('/home/','raw_file','SMTP_','GITHUB_TOKEN','password'):
+  if forbidden.lower() in (html+md+validation).lower(): return False
+ return True
+def _smtp_send(d,msg):
+ port=int(d['SMTP_PORT']); ctx=ssl.create_default_context()
+ client=smtplib.SMTP_SSL(d['SMTP_HOST'],port,timeout=20,context=ctx) if d.get('SMTP_TLS_MODE','starttls')=='ssl' else smtplib.SMTP(d['SMTP_HOST'],port,timeout=20)
+ if d.get('SMTP_TLS_MODE','starttls')!='ssl': client.starttls(context=ctx)
+ client.login(d['SMTP_USERNAME'],d['SMTP_PASSWORD']); refused=client.send_message(msg); client.quit()
+ return refused
+def live_test_delivery(base,runid,as_of,approved,md,validation,dry_run=False,validator_status='not_recorded'):
+ """Explicit one-off test mail. It does not consult DELIVERY_PAUSED or scheduled delivery."""
+ base=Path(base).resolve(); d,missing=config(base)
+ smtp_missing=[x for x in missing if x!='DELIVERY_ENABLED']
+ if smtp_missing:return {'status':'unconfigured','missing':smtp_missing}
+ out=base/'runtime'/'runs'/runid; marker=out/'live-test-delivery.json'; eml=out/'live-test.eml'
+ if marker.exists(): return {'status':'duplicate_suppressed','reason':'live_test_attempt_already_recorded'}
+ label='APPROVED' if approved else 'NOT APPROVED'
+ prefix=f'# LIVE TEST — {label}\n\nRun ID: {runid}\nAs of: {as_of}\n\n'
+ safe_md=prefix+md
+ body=f'<html><body><h1>LIVE TEST — {label}</h1><p>Run ID: {runid}</p><p>As of: {as_of}</p><p>Research: gpt-5.6-sol (max). Astra validator: gpt-6-astra (high) — {validator_status}.</p><p>This is a test result. It is not an approved retail ranking when marked NOT APPROVED. See attachments for evidence and limitations.</p></body></html>'
+ if not _safe_attachments(body,safe_md,validation): return {'status':'failed','reason':'attachment_safety_check','ambiguous':False}
+ msg=EmailMessage(); msg['From']=d['SMTP_SENDER']; msg['To']=', '.join(RECIPIENTS); msg['Subject']=f'[LIVE TEST — {label}] Retail Trends — {as_of} — {runid}'; msg['Message-ID']='<retail-live-test-'+hashlib.sha256(runid.encode()).hexdigest()[:24]+'@local>'
+ msg.set_content(f'LIVE TEST — {label}. Run {runid}; see attachments.'); msg.add_alternative(body,subtype='html'); msg.add_attachment(safe_md,subtype='markdown',filename=f'live-test-{runid}-final.md',charset='utf-8'); msg.add_attachment(validation.encode(),maintype='application',subtype='json',filename=f'live-test-{runid}-validation.json'); out.mkdir(parents=True,exist_ok=True); eml.write_bytes(msg.as_bytes())
+ if dry_run:return {'status':'dry_run','eml':str(eml),'message_id':msg['Message-ID'],'recipients':list(RECIPIENTS)}
+ try:
+  refused=_smtp_send(d,msg); result={'status':'accepted' if not refused else 'partial','message_id':msg['Message-ID'],'accepted':[x for x in RECIPIENTS if x not in refused],'refused':sorted(refused),'inbox_delivery_not_verified':True,'ambiguous':False}
+ except smtplib.SMTPAuthenticationError as e: result={'status':'failed','reason':'authentication_rejected','smtp_code':e.smtp_code,'ambiguous':False,'message_id':msg['Message-ID']}
+ except Exception as e: result={'status':'failed','reason':type(e).__name__,'ambiguous':True,'message_id':msg['Message-ID']}
+ marker.write_text(json.dumps(result,indent=2)+'\n'); return result
