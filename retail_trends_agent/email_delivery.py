@@ -45,9 +45,34 @@ def deliver_output(base,runid,status,output,dry_run=False,expected_sha=None):
  except ValueError: return {'status':'failed','reason':'email_output_contract','ambiguous':False}
  if expected_sha and email_output_sha(output)!=expected_sha: return {'status':'failed','reason':'approved_output_tampered','ambiguous':False}
  if not output['validation']['approved']: return {'status':'suppressed','reason':'incomplete_or_failed_quality'}
- validation=json.dumps(output['validation'],indent=2)
- html='<html><body><h1>Retail trends '+('APPROVED' if output['validation']['approved'] else 'NOT APPROVED')+'</h1><p>See generated attachments.</p></body></html>'
- return deliver(base,runid,status,html,output['report_markdown'],validation,dry_run)
+ return _deliver_rendered(base,runid,status,output,dry_run,live_test=False)
+def _rendered_message(d,runid,as_of,output,live_test):
+ from .rendering import email_html, plain_text, render_pdf
+ out=Path(d)/'runtime'/'runs'/runid/'output'; out.mkdir(parents=True,exist_ok=True); pdf=render_pdf(output,out/'retail-trends-briefing.pdf')
+ label='APPROVED' if output['validation']['approved'] else ('LIVE TEST — PRELIMINARY RESEARCH — NOT APPROVED' if live_test else 'PRELIMINARY RESEARCH — NOT APPROVED')
+ msg=EmailMessage(); msg['From']=config(d)[0]['SMTP_SENDER']; msg['To']=', '.join(RECIPIENTS); msg['Subject']=(f'[LIVE TEST — {"APPROVED" if output["validation"]["approved"] else "NOT APPROVED"}] Retail Trends — {as_of} — {runid}' if live_test else f'Retail Trends {label} — {as_of}'); msg['Message-ID']='<retail-'+('live-test-' if live_test else '')+hashlib.sha256(runid.encode()).hexdigest()[:24]+'@local>'
+ msg.set_content(plain_text(output)); msg.add_alternative(email_html(output,live_test),subtype='html'); msg.add_attachment(pdf.read_bytes(),maintype='application',subtype='pdf',filename='retail-trends-briefing.pdf'); return msg,pdf
+def _as_of_from_markdown(markdown):
+ for line in markdown.splitlines():
+  if line.startswith('As of: '): return line.removeprefix('As of: ').strip() or 'current'
+ return 'current'
+def _deliver_rendered(base,runid,status,output,dry_run,live_test):
+ d,missing=config(base); smtp_missing=[x for x in missing if live_test and x!='DELIVERY_ENABLED']
+ required=smtp_missing if live_test else missing
+ if required: return {'status':'unconfigured','missing':required}
+ if not live_test:
+  if (Path(base)/'runtime/DELIVERY_PAUSED').exists(): return {'status':'paused','reason':'runtime_delivery_pause'}
+  if status!='approved' or not output['validation']['approved']: return {'status':'suppressed','reason':'incomplete_or_failed_quality'}
+  if d.get('DELIVERY_ENABLED','').lower() not in ('1','true','yes'): return {'status':'disabled','reason':'explicit_delivery_opt_in_required'}
+ out=Path(base)/'runtime'/'runs'/runid; marker=out/('live-test-delivery.json' if live_test else 'delivery-marker.json')
+ if marker.exists(): return {'status':'duplicate_suppressed','reason':'delivery_attempt_already_recorded'}
+ msg,pdf=_rendered_message(base,runid,_as_of_from_markdown(output['report_markdown']),output,live_test); eml=out/('live-test.eml' if live_test else 'delivery.eml'); eml.write_bytes(msg.as_bytes())
+ if dry_run:return {'status':'dry_run','eml':str(eml),'pdf':str(pdf),'message_id':msg['Message-ID'],'recipients':list(RECIPIENTS)}
+ try:
+  refused=_smtp_send(d,msg); result={'status':'accepted' if not refused else 'partial','message_id':msg['Message-ID'],'accepted':[x for x in RECIPIENTS if x not in refused],'refused':sorted(refused),'inbox_delivery_not_verified':True,'ambiguous':False,'pdf':str(pdf)}
+ except smtplib.SMTPAuthenticationError as e: result={'status':'failed','reason':'authentication_rejected','smtp_code':e.smtp_code,'ambiguous':False,'message_id':msg['Message-ID']}
+ except Exception as e: result={'status':'failed','reason':type(e).__name__,'ambiguous':True,'message_id':msg['Message-ID']}
+ marker.write_text(json.dumps(result,indent=2)+'\n'); return result
 def _safe_attachments(html, md, validation):
  for forbidden in ('/home/','raw_file','SMTP_','GITHUB_TOKEN','password'):
   if forbidden.lower() in (html+md+validation).lower(): return False
@@ -82,4 +107,4 @@ def live_test_output(base,runid,as_of,output,dry_run=False,validator_status='not
  from .tools import validate_email_output
  try: validate_email_output(output)
  except ValueError: return {'status':'failed','reason':'email_output_contract','ambiguous':False}
- return live_test_delivery(base,runid,as_of,output['validation']['approved'],output['report_markdown'],json.dumps(output['validation'],indent=2),dry_run,validator_status)
+ return _deliver_rendered(base,runid,'approved' if output['validation']['approved'] else 'incomplete',output,dry_run,live_test=True)

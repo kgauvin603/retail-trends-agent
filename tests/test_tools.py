@@ -31,8 +31,8 @@ def test_email_output_is_exact_allowlist_and_mime_excludes_internal(tmp_path,mon
  dto=tools.build_email_output('# Report\nAs of: 2026-09-15\nCitation: https://example.test\nLimit: missing history',False,{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['missing history']},'quality':{'status':'pass','reasons':[]}},[{'id':'x','reasons':['missing history']}])
  assert set(dto)=={'report_markdown','validation'} and 'https://example.test' in dto['report_markdown']
  monkeypatch.setattr(mail,'config',lambda b:({'SMTP_HOST':'h','SMTP_PORT':'587','SMTP_SENDER':'s@test','SMTP_USERNAME':'u','SMTP_PASSWORD':'p','DELIVERY_ENABLED':'1','SMTP_TLS_MODE':'starttls'},[]))
- out=mail.live_test_output(tmp_path,'safe','2026-09-15',dto,True); msg=BytesParser(policy=policy.default).parsebytes((tmp_path/'runtime/runs/safe/live-test.eml').read_bytes()); blob='\n'.join(p.get_content() if p.get_content_maintype()=='text' else p.get_payload(decode=True).decode() for p in msg.walk() if p.get_content_disposition()=='attachment')
- assert out['status']=='dry_run' and all(x not in blob for x in ('TOP_SECRET','/internal/path','response_id','prompt','usage'))
+ out=mail.live_test_output(tmp_path,'safe','2026-09-15',dto,True); msg=BytesParser(policy=policy.default).parsebytes((tmp_path/'runtime/runs/safe/live-test.eml').read_bytes()); blob='\n'.join(p.get_content() for p in msg.walk() if p.get_content_type() in ('text/plain','text/html')); pdf=next(p.get_payload(decode=True) for p in msg.walk() if p.get_content_type()=='application/pdf')
+ assert out['status']=='dry_run' and pdf.startswith(b'%PDF') and all(x not in blob for x in ('TOP_SECRET','/internal/path','response_id','prompt','usage'))
  bad=json.loads(json.dumps(dto)); bad['validation']['nested']={'TOP_SECRET':'x'}
  try: tools.validate_email_output(bad); assert False
  except ValueError: pass
@@ -62,3 +62,15 @@ def test_validator_receives_exact_delivered_markdown_and_registry_roles(tmp_path
  assert out['llm_validation']['status']=='ok' and captured==[report]
  try: tools.registry().call('collect_data',actor='researcher',base=tmp_path,con=None,cfg={},replay=True); assert False
  except PermissionError: pass
+def test_astra_still_reviews_truthful_incomplete_report(tmp_path,monkeypatch):
+ captured=[]
+ monkeypatch.setattr(tools,'llm_validate',lambda base,payload: captured.append(payload) or {'status':'ok','report_digest':'d','result':{'approved':False}})
+ payload={'report_markdown':'# Preliminary\nAs of: 2026-09-15','report':{'claims':[]}}
+ out=tools.validate_report(tmp_path,payload,{'ok':False},True)
+ assert out['llm_validation']['status']=='ok' and captured==[payload]
+def test_recipient_rendering_preserves_safe_links_tables_and_block_order(tmp_path):
+ from retail_trends_agent.rendering import email_html, render_pdf
+ dto=tools.build_email_output('# Briefing\nAs of: 2026-09-15\n\n## Coverage\n- **Seven days**: unavailable; https://example.test/source\n\nA paragraph after the list.\n\n| Period | Status |\n| --- | --- |\n| 7d | unavailable |\n\n### Seasonal context\n- *No recurring pattern*',False,{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['missing history']},'quality':{'status':'pass','reasons':[]}},[])
+ html=email_html(dto)
+ assert '<a href="https://example.test/source"' in html and '<ul ' in html and '<table ' in html and html.index('A paragraph after') < html.index('Seasonal context')
+ pdf=render_pdf(dto,tmp_path/'brief.pdf'); assert pdf.read_bytes().startswith(b'%PDF')

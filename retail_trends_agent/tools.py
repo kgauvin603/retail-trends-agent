@@ -65,7 +65,9 @@ def build_report(calculation,source_status,candidate_research,run_id):
  return {'report':report}
 def validate_report(base,report,deterministic,allow_llm=True):
  llm={'status':'skipped','reason':'deterministic_failed'}
- if allow_llm and deterministic.get('ok'): llm=llm_validate(base,report)
+ # Astra is an independent review of the exact recipient-facing report.  It may
+ # explain a deterministic rejection, but its approval can never override one.
+ if allow_llm: llm=llm_validate(base,report)
  return {'deterministic':deterministic,'llm_validation':llm}
 def build_email_output(markdown,approved,dimensions,claim_reasons):
  """Strict generated-output DTO. No agent state, raw evidence, or transport metadata."""

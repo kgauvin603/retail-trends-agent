@@ -7,7 +7,7 @@ name = "retail-trends-agent"
 version = "0.1.0"
 description = "Evidence-first retail trend research and validation"
 requires-python = ">=3.9"
-dependencies = ["requests==2.32.3", "xlrd==2.0.1", "openpyxl==3.1.5"]
+dependencies = ["requests==2.32.3", "xlrd==2.0.1", "openpyxl==3.1.5", "reportlab==4.2.5", "PyMuPDF==1.24.14"]
 
 [project.scripts]
 retail-trends = "retail_trends_agent.cli:main"
