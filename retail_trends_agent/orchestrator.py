@@ -69,13 +69,13 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
  if replay:
   prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)
   source=json.loads(prior[-1].read_text())['source_status'] if prior else {'replay':{'status':'unavailable','reason':'no prior source snapshot'}}
- else: source=tools.call('collect_data',base=base,con=con,cfg=cfg,replay=False)['source_status']
- calculation=tools.call('calculate_trends',con=con,as_of=as_of or datetime.now(timezone.utc).date().isoformat(),top_n=cfg.get('top_n',10))['calculation']
+ else: source=tools.call('collect_data',actor='orchestrator',base=base,con=con,cfg=cfg,replay=False)['source_status']
+ calculation=tools.call('calculate_trends',actor='orchestrator',con=con,as_of=as_of or datetime.now(timezone.utc).date().isoformat(),top_n=cfg.get('top_n',10))['calculation']
  handoffs=candidate_inputs(calculation,cfg,source); maximum=min(len(handoffs),int(cfg.get('max_research_candidates',3)))
  candidate_research=[]
  for handoff in handoffs[:maximum]:
-  candidate_research.append({'handoff_digest':hashlib.sha256(json.dumps(handoff,sort_keys=True).encode()).hexdigest(),**tools.call('research_candidate',base=base,handoff=handoff,checkpoint_dir=runtime/'checkpoints')}) if not replay else candidate_research.append({'candidate_id':handoff['configured_candidates'][0]['candidate_id'],'checkpoint':'replay','result':{'status':'replay_no_network'}})
- report=tools.call('build_report',calculation=calculation,source_status=source,candidate_research=candidate_research,run_id=runid)['report']; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); atomic(out/'research.json',report)
+  candidate_research.append({'handoff_digest':hashlib.sha256(json.dumps(handoff,sort_keys=True).encode()).hexdigest(),**tools.call('research_candidate',actor='orchestrator',base=base,handoff=handoff,checkpoint_dir=runtime/'checkpoints')}) if not replay else candidate_research.append({'candidate_id':handoff['configured_candidates'][0]['candidate_id'],'checkpoint':'replay','result':{'status':'replay_no_network'}})
+ report=tools.call('build_report',actor='orchestrator',calculation=calculation,source_status=source,candidate_research=candidate_research,run_id=runid)['report']; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
  except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}
@@ -85,13 +85,14 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
  atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':False}; atomic(out/'final.json',final)
  delivered_markdown=markdown(final)
- validated=tools.call('validate_report',base=base,report={'report_markdown':delivered_markdown,'report':safe_for_llm(final)},deterministic=result,allow_llm=not replay and report.get('llm_research',{}).get('status')=='ok'); llm_v=validated['llm_validation']; final['llm_validation']=llm_v
+ delivered_markdown_sha=hashlib.sha256(delivered_markdown.encode()).hexdigest()
+ validated=tools.call('validate_report',actor='orchestrator',base=base,report={'report_markdown':delivered_markdown,'report':safe_for_llm(final)},deterministic=result,allow_llm=not replay and report.get('llm_research',{}).get('status')=='ok'); llm_v=validated['llm_validation']; final['llm_validation']=llm_v
  astra=llm_v.get('result',{}); astra_ok=llm_v.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==llm_v.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
- final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
+ final['orchestration']['validated_markdown_sha256']=delivered_markdown_sha; final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
  status='approved' if final['orchestration']['released'] else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error'),'llm_validator_status':llm_v.get('status')});
  body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
- dimensions=result.get('dimensions',{}); dimensions={d:dimensions.get(d,{'status':'fail','reasons':['validator contract unavailable']}) for d in ('accuracy','completeness','quality')}; claim_reasons=[{'id':x.get('claim','deterministic'),'reasons':x.get('reasons',[])} for x in result.get('report',{}).get('validation',{}).get('checks',[])]; dto=build_email_output(delivered_markdown,final['orchestration']['released'],dimensions,claim_reasons); output_sha=email_output_sha(dto); final['orchestration']['email_output_sha256']=output_sha
- delivery=tools.call('send_report',sender=lambda:deliver_output(base,runid,status,dto,dry_run=email_dry_run,expected_sha=output_sha))['delivery']; atomic(out/'delivery.json',delivery)
+ dimensions=result.get('dimensions',{}); dimensions={d:dimensions.get(d,{'status':'fail','reasons':['validator contract unavailable']}) for d in ('accuracy','completeness','quality')}; claim_reasons=[{'id':x.get('claim','deterministic'),'reasons':x.get('reasons',[])} for x in result.get('report',{}).get('validation',{}).get('checks',[])]; dto=build_email_output(delivered_markdown,final['orchestration']['released'],dimensions,claim_reasons); output_sha=email_output_sha(dto); final['orchestration']['email_output_sha256']=output_sha; atomic(out/'final.json',final)
+ delivery=tools.call('send_report',actor='orchestrator',sender=lambda:deliver_output(base,runid,status,dto,dry_run=email_dry_run,expected_sha=output_sha))['delivery']; atomic(out/'delivery.json',delivery)
  if status=='approved':
   atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))
  fd.close()

@@ -9,22 +9,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from .core import research, windows
 from .providers import collect_census, collect_google_historical, collect_google_rss, collect_amazon_movers
-from .llm_agents import research as llm_research, validate as llm_validate
+from .llm_agents import research as llm_research, validate as llm_validate, doctor as llm_doctor, strict_research
+CHECKPOINT_SCHEMA_VERSION=2
 
 @dataclass(frozen=True)
 class ToolSpec:
- name:str; permissions:tuple; input_keys:tuple; output_keys:tuple; handler:object
+ name:str; permissions:tuple; roles:tuple; input_keys:tuple; output_keys:tuple; handler:object
 class Registry:
  def __init__(self): self._tools={}
  def register(self,spec): self._tools[spec.name]=spec
- def call(self,name,**kwargs):
+ def call(self,name,actor,**kwargs):
   spec=self._tools[name]
+  if actor not in spec.roles: raise PermissionError(name+': actor not permitted')
   extra=set(kwargs)-set(spec.input_keys)
   if extra: raise ValueError(name+': unexpected input '+','.join(sorted(extra)))
   out=spec.handler(**kwargs)
   if not isinstance(out,dict) or not set(out)<=set(spec.output_keys): raise ValueError(name+': output contract violation')
   return out
- def manifest(self): return {k:{'permissions':v.permissions,'input_keys':v.input_keys,'output_keys':v.output_keys} for k,v in self._tools.items()}
+ def manifest(self): return {k:{'permissions':v.permissions,'roles':v.roles,'input_keys':v.input_keys,'output_keys':v.output_keys} for k,v in self._tools.items()}
 def sha(value): return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 def _safe_status(source):
  return {k:{a:v.get(a) for a in ('status','reason','url','geography','required_access') if a in v} for k,v in source.items() if isinstance(v,dict)}
@@ -41,13 +43,14 @@ def candidate_inputs(calculation,cfg,source_status):
  return out
 def research_candidate(base,handoff,checkpoint_dir):
  """One candidate only; only schema-valid completed results are checkpointed."""
- candidate=handoff['configured_candidates'][0]['candidate_id']; key=sha({'candidate':candidate,'as_of':handoff['as_of'],'handoff':handoff}); p=Path(checkpoint_dir)/(key+'.json')
+ candidate=handoff['configured_candidates'][0]['candidate_id']; d=llm_doctor(base); fingerprint=sha({'checkpoint_schema':CHECKPOINT_SCHEMA_VERSION,'candidate':candidate,'as_of':handoff['as_of'],'handoff':handoff,'model':d['research_model'],'effort':d['research_effort'],'max_output_tokens':d['research_max_output_tokens']}); p=Path(checkpoint_dir)/(fingerprint+'.json')
  if p.exists():
-  cached=json.loads(p.read_text())
-  if cached.get('status')=='ok': return {'candidate_id':candidate,'checkpoint':'hit','result':cached}
+  cached=json.loads(p.read_text()); result=cached.get('result',{})
+  urls=set(result.get('response_metadata',{}).get('source_urls',[])); names=[candidate]
+  if cached.get('checkpoint_schema')==CHECKPOINT_SCHEMA_VERSION and cached.get('fingerprint')==fingerprint and result.get('status')=='ok' and strict_research(result.get('result',{}),urls,names): return {'candidate_id':candidate,'checkpoint':'hit','result':result}
  result=llm_research(base,handoff)
  if result.get('status')=='ok':
-  p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(result,indent=2)+'\n')
+  p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps({'checkpoint_schema':CHECKPOINT_SCHEMA_VERSION,'fingerprint':fingerprint,'result':result},indent=2)+'\n')
  return {'candidate_id':candidate,'checkpoint':'miss','result':result}
 def build_report(calculation,source_status,candidate_research,run_id):
  report={**calculation,'run_id':run_id,'source_status':source_status,'candidate_research':candidate_research}
@@ -55,8 +58,9 @@ def build_report(calculation,source_status,candidate_research,run_id):
  for item in candidate_research:
   result=item.get('result',{}).get('result',{})
   for claim in result.get('claims',[]): claims.append({**claim,'id':item.get('candidate_id','candidate')+'-'+claim.get('id','claim'),'text':item.get('candidate_id','candidate')+': '+claim.get('text','')})
-  if result.get('seasonality'): seasons.append({'candidate_id':item.get('candidate_id'),'seasonality':result['seasonality']})
- report['llm_research']={'status':'ok' if candidate_research and all(x.get('result',{}).get('status')=='ok' for x in candidate_research) else 'failed','result':{'claims':claims,'seasonality':{'status':'unavailable','text':'Candidate seasonality results: '+json.dumps(seasons,sort_keys=True),'evidence_urls':[],'limitations':[]}}}
+  if result.get('seasonality'):
+   season=result['seasonality']; seasons.append({'candidate_id':item.get('candidate_id'),'status':season.get('status'),'text':season.get('text',''),'evidence_urls':season.get('evidence_urls',[]),'limitations':season.get('limitations',[])})
+ report['llm_research']={'status':'ok' if candidate_research and all(x.get('result',{}).get('status')=='ok' for x in candidate_research) else 'failed','result':{'claims':claims,'seasonality':{'status':'unavailable','text':'See per-candidate seasonality findings below.','evidence_urls':[],'limitations':[]}}}; report['candidate_seasonality']=seasons
  report['macro_context']={'census':{'status':source_status.get('census',{}).get('status'),'latest_period':source_status.get('census',{}).get('latest_period'),'samples':source_status.get('census',{}).get('sample_cells',[]),'source_url':source_status.get('census',{}).get('url'),'label':'US monthly category macro context; not product ranking evidence'}}
  return {'report':report}
 def validate_report(base,report,deterministic,allow_llm=True):
@@ -80,11 +84,11 @@ def validate_email_output(dto):
  return True
 def registry():
  r=Registry()
- r.register(ToolSpec('collect_data',('provider_network','sqlite_evidence_write'),('base','con','cfg','replay'),('source_status',),collect_data))
- r.register(ToolSpec('research_candidate',('responses_web_search','checkpoint_write'),('base','handoff','checkpoint_dir'),('candidate_id','checkpoint','result'),research_candidate))
- r.register(ToolSpec('calculate_trends',('sqlite_read',),('con','as_of','top_n'),('calculation',),calculate_trends))
- r.register(ToolSpec('build_report',(),('calculation','source_status','candidate_research','run_id'),('report',),build_report))
- r.register(ToolSpec('validate_report',('responses_web_search','deterministic_validation'),('base','report','deterministic','allow_llm'),('deterministic','llm_validation'),validate_report))
+ r.register(ToolSpec('collect_data',('provider_network','sqlite_evidence_write'),('orchestrator',),('base','con','cfg','replay'),('source_status',),collect_data))
+ r.register(ToolSpec('research_candidate',('responses_web_search','checkpoint_write'),('orchestrator',),('base','handoff','checkpoint_dir'),('candidate_id','checkpoint','result'),research_candidate))
+ r.register(ToolSpec('calculate_trends',('sqlite_read',),('orchestrator',),('con','as_of','top_n'),('calculation',),calculate_trends))
+ r.register(ToolSpec('build_report',(),('orchestrator',),('calculation','source_status','candidate_research','run_id'),('report',),build_report))
+ r.register(ToolSpec('validate_report',('responses_web_search','deterministic_validation'),('orchestrator',),('base','report','deterministic','allow_llm'),('deterministic','llm_validation'),validate_report))
  # send_report is orchestrator-owned because it alone receives a mail transport envelope.
- r.register(ToolSpec('send_report',('smtp_transport',),('sender',),('delivery',),lambda sender:{'delivery':sender()}))
+ r.register(ToolSpec('send_report',('smtp_transport',),('orchestrator',),('sender',),('delivery',),lambda sender:{'delivery':sender()}))
  return r

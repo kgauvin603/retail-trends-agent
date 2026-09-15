@@ -12,6 +12,21 @@ def test_six_tools_and_candidate_checkpoint_isolation(tmp_path,monkeypatch):
  calls=[]; monkeypatch.setattr(tools,'llm_research',lambda base,h: calls.append(h['configured_candidates'][0]['candidate_id']) or valid_result())
  a=tools.research_candidate(tmp_path,handoff('a'),tmp_path/'checkpoints'); b=tools.research_candidate(tmp_path,handoff('b'),tmp_path/'checkpoints'); again=tools.research_candidate(tmp_path,handoff('a'),tmp_path/'checkpoints')
  assert calls==['a','b'] and a['checkpoint']=='miss' and b['checkpoint']=='miss' and again['checkpoint']=='hit'
+ try: tools.registry().call('send_report',actor='researcher',sender=lambda:{'status':'sent'}); assert False
+ except PermissionError: pass
+def test_checkpoint_revalidates_structure_and_retries_only_failed_candidate(tmp_path,monkeypatch):
+ calls=[]; settings={'research_model':'gpt-5.6-sol','research_effort':'max','research_max_output_tokens':32000}; monkeypatch.setattr(tools,'llm_doctor',lambda b:settings)
+ def call(base,h):
+  name=h['configured_candidates'][0]['candidate_id']; calls.append(name)
+  return {'status':'failed'} if name=='bad' and calls.count('bad')==1 else valid_result()
+ monkeypatch.setattr(tools,'llm_research',call)
+ for n in ('good1','good2','bad'): tools.research_candidate(tmp_path,handoff(n),tmp_path/'cp')
+ for n in ('good1','good2','bad'): tools.research_candidate(tmp_path,handoff(n),tmp_path/'cp')
+ assert calls==['good1','good2','bad','bad']
+ for p in (tmp_path/'cp').glob('*.json'):
+  x=json.loads(p.read_text()); x['result']['result']['claims'].pop(); p.write_text(json.dumps(x))
+ tools.research_candidate(tmp_path,handoff('good1'),tmp_path/'cp'); assert calls.count('good1')==2
+ settings['research_max_output_tokens']=16000; tools.research_candidate(tmp_path,handoff('good2'),tmp_path/'cp'); assert calls.count('good2')==2
 def test_email_output_is_exact_allowlist_and_mime_excludes_internal(tmp_path,monkeypatch):
  dto=tools.build_email_output('# Report\nAs of: 2026-09-15\nCitation: https://example.test\nLimit: missing history',False,{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['missing history']},'quality':{'status':'pass','reasons':[]}},[{'id':'x','reasons':['missing history']}])
  assert set(dto)=={'report_markdown','validation'} and 'https://example.test' in dto['report_markdown']
@@ -34,3 +49,16 @@ def test_three_candidate_pipeline_builds_clean_handoff_and_mime(tmp_path,monkeyp
  dto=tools.build_email_output('# Report\nCitation: https://example.test\nLimit: missing history',False,det['dimensions'],[]); monkeypatch.setattr(mail,'config',lambda b:({'SMTP_HOST':'h','SMTP_PORT':'587','SMTP_SENDER':'s@test','SMTP_USERNAME':'u','SMTP_PASSWORD':'p','DELIVERY_ENABLED':'1','SMTP_TLS_MODE':'starttls'},[])); sent=[]; monkeypatch.setattr(mail,'_smtp_send',lambda *a:sent.append(1) or {})
  assert mail.deliver_output(tmp_path,'x','approved',dto,False,tools.email_output_sha(dto))['status']=='suppressed' and not sent
  approved=json.loads(json.dumps(dto)); approved['validation']['approved']=True; assert mail.deliver_output(tmp_path,'y','approved',approved,False,'wrong')['reason']=='approved_output_tampered' and not sent
+def test_clean_seasonality_renderer_preserves_findings_without_json_dump():
+ calc={'as_of':'2026-09-15','candidates':[],'rankings':{},'limitations':['x']}; result=valid_result(); result['result']['seasonality']={'status':'pass','text':'December uplift repeats','evidence_urls':['https://season.example'],'limitations':[]}
+ report=tools.build_report(calc,{},[{'candidate_id':'air fryer','result':result}],'r')['report']
+ from retail_trends_agent.cli import markdown
+ text=markdown(report); assert 'December uplift repeats' in text and 'https://season.example' in text and 'Candidate seasonality results:' not in text and '"candidate_id"' not in text
+def test_validator_receives_exact_delivered_markdown_and_registry_roles(tmp_path,monkeypatch):
+ captured=[]
+ monkeypatch.setattr(tools,'llm_validate',lambda base,payload: captured.append(payload) or {'status':'ok','report_digest':'x','result':{}})
+ report={'report_markdown':'# Delivered\nCitation: https://example.test','report':{'internal':'private'}}; det={'ok':True}
+ out=tools.registry().call('validate_report',actor='orchestrator',base=tmp_path,report=report,deterministic=det,allow_llm=True)
+ assert out['llm_validation']['status']=='ok' and captured==[report]
+ try: tools.registry().call('collect_data',actor='researcher',base=tmp_path,con=None,cfg={},replay=True); assert False
+ except PermissionError: pass

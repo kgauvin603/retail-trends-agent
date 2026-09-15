@@ -4,8 +4,8 @@ from .core import db, import_csv, import_google_trends, import_amazon_snapshot, 
 from .providers import doctor, collect_census
 from .validate import validate
 from .orchestrator import run as orchestrated_run, start_detached, job_status
-from .email_delivery import doctor as email_doctor, deliver, live_test_output
-from .tools import build_email_output
+from .email_delivery import doctor as email_doctor, deliver_output, live_test_output
+from .tools import build_email_output, email_output_sha
 from .llm_agents import doctor as llm_doctor
 def root(p): return Path(p).resolve()
 def dump(obj, path):
@@ -19,7 +19,7 @@ def markdown(r):
  m=r.get('macro_context',{}).get('census',{})
  if m: s+=['','## Census macro context (not product ranking evidence)',f"Latest period: {m.get('latest_period','unavailable')}; units: USD millions; coverage: monthly macro categories only.",f"Source: {m.get('source_url','unavailable')}; retrieved: {m.get('retrieved_at','unavailable')}"]+[f"- {x['category']} — {x['value']} USD millions ({x['adjustment']}; {x['period']}; {x['sheet']}!{x['cell']})" for x in m.get('samples',[])]+['- Preliminary/suppressed markers are retained from the official workbook; this is not September sales unless the period says September.']
  lr=r.get('llm_research',{}).get('result',{})
- if lr: s+=['','## Web-research narrative (model-synthesized; deterministic checks still govern release)']+[f"- {str(x.get('period'))}d: {str(x.get('text','')).replace('<','&lt;').replace('>','&gt;')} — {', '.join(x.get('evidence_urls',[])) or 'unavailable'}; limits: {', '.join(x.get('limitations',[]))}" for x in lr.get('claims',[])]+[f"- Seasonality: {str(lr.get('seasonality',{}).get('text','unavailable'))}"]
+ if lr: s+=['','## Web-research narrative (model-synthesized; deterministic checks still govern release)']+[f"- {str(x.get('period'))}d: {str(x.get('text','')).replace('<','&lt;').replace('>','&gt;')} — {', '.join(x.get('evidence_urls',[])) or 'unavailable'}; limits: {', '.join(x.get('limitations',[]))}" for x in lr.get('claims',[])]+['','## Per-candidate seasonality']+[f"- {x.get('candidate_id','candidate')}: {x.get('status','unavailable')} — {str(x.get('text','unavailable')).replace('<','&lt;').replace('>','&gt;')}; citations: {', '.join(x.get('evidence_urls',[])) or 'unavailable'}; limits: {', '.join(x.get('limitations',[]))}" for x in r.get('candidate_seasonality',[])]
  s += [f"- {x['status'].upper()} — {x['claim']}: {', '.join(x['reasons']) or 'approved'}" for x in r.get('validation',{}).get('checks',[])]
  return '\n'.join(s)+'\n'
 def main():
@@ -47,7 +47,7 @@ def main():
  elif a.cmd=='email-doctor': print(json.dumps(email_doctor(base),indent=2))
  elif a.cmd=='llm-doctor': print(json.dumps(llm_doctor(base),indent=2))
  elif a.cmd=='email-dry-run':
-  rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); result=json.loads((rd/'validation.json').read_text()); x=deliver(base,final['run_id'],final['orchestration']['released'] and 'approved' or 'incomplete','<html><body>Retail trends diagnostic</body></html>',markdown(final),json.dumps(result),True); print(json.dumps(x));
+  rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); result=json.loads((rd/'validation.json').read_text()); dimensions={d:result.get('dimensions',{}).get(d,{'status':'fail','reasons':['validator contract unavailable']}) for d in ('accuracy','completeness','quality')}; claims=[{'id':x.get('claim','deterministic'),'reasons':x.get('reasons',[])} for x in result.get('report',{}).get('validation',{}).get('checks',[])]; output=build_email_output(markdown(final),bool(final.get('orchestration',{}).get('released')),dimensions,claims); x=deliver_output(base,final['run_id'],final['orchestration']['released'] and 'approved' or 'incomplete',output,True,email_output_sha(output)); print(json.dumps(x));
  elif a.cmd=='live-test-email':
   rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); deterministic=json.loads((rd/'validation.json').read_text()); dimensions={d:deterministic.get('dimensions',{}).get(d,{'status':'fail','reasons':['validator contract unavailable']}) for d in ('accuracy','completeness','quality')}; claims=[{'id':x.get('claim','deterministic'),'reasons':x.get('reasons',[])} for x in deterministic.get('report',{}).get('validation',{}).get('checks',[])]; output=build_email_output(markdown(final),bool(final.get('orchestration',{}).get('released')),dimensions,claims); x=live_test_output(base,final['run_id'],final['as_of'],output,not a.send,final.get('llm_validation',{}).get('status','not_recorded')); print(json.dumps(x))
  else: Path(base/a.out).parent.mkdir(parents=True,exist_ok=True); Path(base/a.out).write_text(markdown(json.loads(Path(a.report).read_text()))); print(base/a.out)
