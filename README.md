@@ -1,0 +1,37 @@
+# Retail-trends research agent
+
+An evidence-first, two-stage Python CLI: `research` creates candidates from timestamped stored observations; the independent deterministic `validate` stage recomputes support checks and gates verified rankings. It does **not** claim a universal fastest-selling-product list.
+
+## Quick start
+
+```bash
+cd /home/opc/Projects/retail-trends-agent
+python3 -m venv .venv
+.venv/bin/pip install -e . pytest==8.3.5
+.venv/bin/retail-trends doctor
+.venv/bin/retail-trends collect --source census
+.venv/bin/pytest -q
+```
+
+Use only lawful, supported exports. CSV columns are `product,metric,unit,observed_at,value`; optional columns are `source,geography,url,coverage`. Import a licensed provider or a Google Trends/Amazon export with `retail-trends import FILE --source google_trends`. Synthetic fixtures must have `--synthetic` and are never live evidence.
+
+Native Google Trends imports accept the metadata lines plus `Day,term` or `Week,term` CSV header. For a verifiable 7/30-day result, export a daily US window of at least 60 days, import it, then research and validate; a 90-day daily export cannot establish 365-day growth. Weekly exports are retained, but are not complete daily evidence. The tool does not automate Google Trends or Amazon public pages: save a lawful manual Google export or authorized Amazon snapshot first. Use `examples/google_trends_widget.csv`, `examples/amazon_snapshot.csv`, and `examples/paid_provider_generic.csv` as working formats. This is a watchlist/CSV analyzer, not an autonomous product-discovery agent.
+
+`config/default.json` supplies the US default geography, seed products/categories and top-N; override the watchlist with `research --products "product A,product B"`, geography with `--geography`, or point to another JSON file with global `--config`. Categories are scope metadata unless a provider has an explicitly documented discovery universe.
+
+```bash
+.venv/bin/retail-trends import my_calibrated_google_export.csv --source google_trends
+.venv/bin/retail-trends research --as-of 2026-09-15 --top-n 10
+.venv/bin/retail-trends validate reports/research.json
+.venv/bin/retail-trends report reports/validated.json
+```
+
+The database is `data/retail.sqlite`; raw provider responses live in `data/live` with a SHA-256 recorded for imports. Set a free `CENSUS_API_KEY` in your environment to use the Census time-series API (the official API examples now require it). UTC retrieval timestamps, timeout/retry (Census), and raw hashes support reproducibility. SQLite snapshots allow historical comparisons only after enough daily observations exist.
+
+## Semantics and safety
+
+Google Trends is a normalized indexed search-interest export, not sales; separately normalized exports are incomparable and must not be used for cross-export ranking. Amazon Movers & Shakers is a 24-hour rank movement, not sales growth and cannot prove 7/30/365-day trends from one snapshot. Census Advance Monthly Retail Trade is public US category-level sales context, not SKU evidence; it is generally released about nine working days after month end. The CLI queries the key-gated official API when configured, otherwise discovers the official MRTS Excel fallback rather than guessing release dates. Similarweb measures digital traffic/intelligence, not POS. Circana, NIQ and Similarweb require existing configured credentials or imports—this project buys nothing and contains no secrets.
+
+Only complete adjacent periods are computed (7 vs prior 7, 30 vs prior 30, 365 vs prior 365); zero baselines and missing daily history are explicitly unavailable. Seasonality requires at least 700 daily observations across two annual cycles and confirms the same calendar-month uplift in both years. Rankings are restricted to compatible source/metric/unit groups. The validator independently recomputes every claim, checks source identity, raw-file SHA-256, URLs, age and date windows, independently reorders top-N, and gates each product/period separately; failed evidence cannot enter `verified_rankings`. Optional LLM review is intentionally not implemented: deterministic failures must never be overridden.
+
+Official references: [Census API](https://api.census.gov/data/timeseries/eits/mrtsadv.html), [Census current release schedule](https://www.census.gov/retail/release_schedule.html), [Google Trends](https://trends.google.com/trends/), [Amazon Movers & Shakers](https://www.amazon.com/gp/movers-and-shakers), [Similarweb developer docs](https://developers.similarweb.com/).

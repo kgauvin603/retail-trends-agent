@@ -1,0 +1,2 @@
+product,geography,metric,unit,observed_at,value,url,coverage
+Example POS category,US,unit_sales,units,2025-01-01,100,https://licensed.example/export,licensed CSV; category context

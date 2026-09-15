@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "retail-trends-agent"
+version = "0.1.0"
+description = "Evidence-first retail trend research and validation"
+requires-python = ">=3.9"
+dependencies = ["requests==2.32.3"]
+
+[project.scripts]
+retail-trends = "retail_trends_agent.cli:main"
+
+[tool.setuptools]
+packages = ["retail_trends_agent"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

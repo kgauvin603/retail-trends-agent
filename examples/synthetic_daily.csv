@@ -1,0 +1,2 @@
+source,product,geography,metric,unit,observed_at,value,url,coverage
+fixture,widget,US,units,index,2024-01-01,10,https://example.invalid/fixture,synthetic fixture
