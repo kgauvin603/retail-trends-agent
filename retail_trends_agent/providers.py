@@ -65,10 +65,9 @@ def collect_census(rawdir, con=None):
         if not label: continue
         for cix in range(3,min(ncols,30)):
          value=cell(rix,cix)
-         if isinstance(value,(int,float)) and value>0:
-          rows.append(('census','category:'+label[:120],'US','monthly_retail_sales_context','million_usd','1992-01-01',float(value),xls,now(),str(p),h,'Census macro category context; spreadsheet cell date requires table-specific interpretation; not SKU/product',0))
-       if con and rows: insert(con,rows)
-       return {'status':'collected','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':len(rows),'scope':'macro category context only'}
+         if isinstance(value,(int,float)) and value>0: rows.append(value)
+       # Do not persist cells without a correctly parsed period/category header; a guessed date is fabricated evidence.
+       return {'status':'collected_raw_unparsed','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':0,'numeric_cells_seen':len(rows),'scope':'macro category context only; header/date mapping pending'}
       except Exception as e: return {'status':'unavailable','reason':'CENSUS fallback failed: '+type(e).__name__,'official_page':fallback,'retrieved_at':now()}
     url='https://api.census.gov/data/timeseries/eits/mrtsadv?get=data_type_code,time_slot_id,seasonally_adj,category_code,cell_value,error_data&for=us:*&time=from+2024-01&key='+key
     err=None

@@ -32,6 +32,11 @@
 - Census now downloads the official MRTS sales XLS fallback and stores parsed macro category-context cells when no API key exists; it is never product/SKU evidence.
 - SMTP doctor found no configured relay fields. Delivery is not attempted; dry runs create only a local `.eml` attachment bundle.
 
+## Google Explore public access probe — 2026-09-15 UTC
+
+- One credential-free public Explore-page request and one public Explore endpoint probe for US `air fryer` / `today 3-m` each returned **HTTP 429** from this VM. No retries, browser cookies, CAPTCHA bypass, or undocumented-access escalation was attempted.
+- The current stored Census spreadsheet rows had an invalid inferred 1992 date and are not suitable evidence; the collector now retains the real raw spreadsheet/hash but refuses to persist a cell until its header/date mapping is parsed. RSS latest run: 10 current discovery signals, retrieved 2026-09-15T15:47:08Z, no historical coverage.
+
 ## SMTP verification — 2026-09-15 UTC
 
 - Existing authenticated SMTP relay configuration is now complete. A live STARTTLS run authenticated and received SMTP acceptance for both authorized recipients; acceptance is not inbox-delivery confirmation.
