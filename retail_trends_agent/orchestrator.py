@@ -24,6 +24,11 @@ def start_detached(base, as_of=None, validator_timeout=60, email_dry_run=True, r
   proc=subprocess.Popen(cmd,cwd=base,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True,close_fds=True)
  atomic(job,{'job_id':jobid,'status':'running','created_at':utcnow(),'pid':proc.pid,'log_file':str(log.relative_to(base)),'email_dry_run':email_dry_run,'replay':replay})
  return {'job_id':jobid,'pid':proc.pid,'status':'running','log_file':str(log.relative_to(base))}
+def start_prepare_delivery_detached(base,run_dir):
+ base=Path(base).resolve(); jobs=base/'runtime'/'jobs'; jobs.mkdir(parents=True,exist_ok=True); jobid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]; job=jobs/(jobid+'.json'); log=jobs/(jobid+'.log')
+ atomic(job,{'job_id':jobid,'status':'starting','created_at':utcnow(),'pid':None,'log_file':str(log.relative_to(base)),'kind':'prepare_delivery'})
+ with log.open('a') as stream: proc=subprocess.Popen([sys.executable,'-m','retail_trends_agent.job_runner','--project',str(base),'--job',str(job),'--prepare-delivery-run-dir',str(Path(run_dir).resolve())],cwd=base,stdout=stream,stderr=subprocess.STDOUT,start_new_session=True,close_fds=True)
+ atomic(job,{'job_id':jobid,'status':'running','created_at':utcnow(),'pid':proc.pid,'log_file':str(log.relative_to(base)),'kind':'prepare_delivery'}); return {'job_id':jobid,'pid':proc.pid,'status':'running','log_file':str(log.relative_to(base))}
 def job_status(base,jobid):
  base=Path(base).resolve(); p=base/'runtime'/'jobs'/(jobid+'.json')
  if not p.exists(): return {'status':'not_found','job_id':jobid}

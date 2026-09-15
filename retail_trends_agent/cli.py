@@ -3,7 +3,7 @@ from pathlib import Path
 from .core import db, import_csv, import_google_trends, import_amazon_snapshot, now, research
 from .providers import doctor, collect_census
 from .validate import validate
-from .orchestrator import run as orchestrated_run, start_detached, job_status, prepare_delivery
+from .orchestrator import run as orchestrated_run, start_detached, start_prepare_delivery_detached, job_status, prepare_delivery
 from .email_delivery import doctor as email_doctor, deliver_output, live_test_output
 from .tools import build_email_output, email_output_sha, validate_email_output
 from .llm_agents import doctor as llm_doctor
@@ -24,7 +24,7 @@ def markdown(r):
  if candidates:
   s+=['','## Candidate evidence']
   for c in candidates: s+=['',f"- {c['product']} — {c['source']} ({c['metric']}): "+'; '.join(f"{x}d {v['growth'] if v['growth'] is not None else v['status']}" for x,v in c['periods'].items())]
- s+=['','## Limits']+['- '+x for x in r['limitations']]+['','## Validation']
+ s+=['','## Limitations']+['- '+x for x in r['limitations']]
  m=r.get('macro_context',{}).get('census',{})
  if m and m.get('source_url'): s+=['','## Census macro context (not product ranking evidence)',f"Latest reported month: {m.get('latest_period','unavailable')}; units: USD millions; coverage: monthly macro categories only.",f"Source: [Official Census table]({m['source_url']})."]+[f"- {x['category']} — {x['value']} USD millions ({x['adjustment']}; {x['period']})." for x in m.get('samples',[])]+['- Preliminary or suppressed markers from the official workbook are retained; category context is not product sales evidence.']
  lr=r.get('llm_research',{}).get('result',{})
@@ -48,7 +48,7 @@ def main():
  r=sub.add_parser('research'); r.add_argument('--as-of',default=now()[:10]); r.add_argument('--top-n',type=int); r.add_argument('--geography'); r.add_argument('--products',help='comma-separated watchlist override'); r.add_argument('--out',default='reports/research.json')
  v=sub.add_parser('validate'); v.add_argument('report'); v.add_argument('--out',default='reports/validated.json'); q=sub.add_parser('report'); q.add_argument('report'); q.add_argument('--out',default='reports/report.md'); z=sub.add_parser('run'); z.add_argument('--as-of'); z.add_argument('--validator-timeout',type=int,default=60); z.add_argument('--email-dry-run',action='store_true'); z.add_argument('--replay',action='store_true'); e=sub.add_parser('email-doctor'); l=sub.add_parser('llm-doctor'); m=sub.add_parser('email-dry-run'); m.add_argument('run_dir')
  b=sub.add_parser('run-detached'); b.add_argument('--as-of'); b.add_argument('--validator-timeout',type=int,default=60); b.add_argument('--replay',action='store_true'); h=sub.add_parser('run-status'); h.add_argument('job_id'); t=sub.add_parser('live-test-email'); t.add_argument('run_dir'); t.add_argument('--send',action='store_true')
- qd=sub.add_parser('prepare-delivery'); qd.add_argument('run_dir')
+ qd=sub.add_parser('prepare-delivery'); qd.add_argument('run_dir'); qdd=sub.add_parser('prepare-delivery-detached'); qdd.add_argument('run_dir')
  a=p.parse_args(); base=root(a.project); (base/'data').mkdir(parents=True,exist_ok=True); con=db(base/'data'/'retail.sqlite'); cfg=json.loads((base/a.config).read_text()) if (base/a.config).exists() else {}
  if a.cmd=='doctor': print(json.dumps(doctor(),indent=2))
  elif a.cmd=='collect': print(json.dumps(collect_census(base/'data'/'live',con) if a.source=='census' else {'status':'unavailable','reason':'supported CSV import required','source':a.source},indent=2))
@@ -66,6 +66,7 @@ def main():
  elif a.cmd=='run-detached': print(json.dumps(start_detached(base,a.as_of,a.validator_timeout,True,a.replay)))
  elif a.cmd=='run-status': print(json.dumps(job_status(base,a.job_id)))
  elif a.cmd=='prepare-delivery': print(json.dumps(prepare_delivery(base,a.run_dir)))
+ elif a.cmd=='prepare-delivery-detached': print(json.dumps(start_prepare_delivery_detached(base,a.run_dir)))
  elif a.cmd=='email-doctor': print(json.dumps(email_doctor(base),indent=2))
  elif a.cmd=='llm-doctor': print(json.dumps(llm_doctor(base),indent=2))
  elif a.cmd=='email-dry-run':
