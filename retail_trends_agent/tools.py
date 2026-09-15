@@ -83,7 +83,13 @@ def delivery_summary(deterministic,llm_validation,released):
   local=base.get(name,{'status':'fail','reasons':['deterministic validator contract unavailable']})
   remote=model.get(name,{'status':'fail','reasons':['independent Astra review unavailable']}) if model_ok else {'status':'fail','reasons':['independent Astra review unavailable']}
   status=max((local.get('status','fail'),remote.get('status','fail')),key=lambda x:rank.get(x,2))
-  reasons=list(local.get('reasons',[]))+['Independent Astra: '+x for x in remote.get('reasons',[])]
+  remote_text=' '.join(remote.get('reasons',[])).lower(); report=deterministic.get('report',{}) if isinstance(deterministic,dict) else {}; macro=report.get('macro_context',{}).get('census',{}); period=macro.get('latest_period'); candidates=report.get('candidates',[])
+  missing=not candidates or all(not c.get('periods') or any(x.get('status')!='ok' for x in c.get('periods',{}).values()) for c in candidates)
+  if name=='accuracy':
+   reasons=[f"{period} Census macro figures were independently corroborated; candidate source and date provenance remains incomplete." if period and ('corroborat' in remote_text or 'census' in remote_text and 'support' in remote_text) else 'Independent accuracy review is not sufficient to corroborate all reported evidence; source and date provenance is shown in the briefing.']
+  elif name=='completeness': reasons=['Comparable candidate history is missing for one or more requested periods; no ranking is approved.' if missing else 'Comparable candidate coverage was reviewed for the periods shown in the briefing.']
+  else: reasons=['The briefing distinguishes search interest, rank movement, and macro context; source/date provenance needs improvement.' if status!='pass' else 'The briefing uses metric-appropriate labels and citations.']
+  if not model_ok: reasons=['Independent Astra review unavailable.']
   dimensions[name]={'status':status,'reasons':reasons}
  claims=[]
  for x in deterministic.get('report',{}).get('validation',{}).get('checks',[]) if isinstance(deterministic,dict) else []: claims.append({'id':x.get('claim','deterministic'),'reasons':list(x.get('reasons',[]))})

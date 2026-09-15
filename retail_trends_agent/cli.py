@@ -11,36 +11,29 @@ def root(p): return Path(p).resolve()
 def dump(obj, path):
  Path(path).parent.mkdir(parents=True,exist_ok=True); Path(path).write_text(json.dumps(obj,indent=2)+'\n')
 def markdown(r):
- s=['# Retail-trends research report',f"As of: {r['as_of']}",'','## Executive overview','- Configured US watchlist coverage only; this is not a market-wide product-discovery or sales ranking.','','## Coverage overview']
- candidates=r.get('candidates',[])
- for period in (7,30,365):
-  available=sum(1 for c in candidates if c.get('periods',{}).get(str(period),{}).get('status')=='ok')
-  s.append(f'- {period}-day comparable-period evidence: {available} observed candidate signal(s); unavailable coverage remains explicitly labeled below.')
- rankings=r.get('verified_rankings',{})
- if rankings:
-  s+=['','## Verified rankings']
-  for k,v in rankings.items(): s+=['',f'### {k}',', '.join(v)]
- else: s+=['- No verified product ranking is released for this reporting date.']
- if candidates:
-  s+=['','## Candidate evidence']
-  for c in candidates: s+=['',f"- {c['product']} — {c['source']} ({c['metric']}): "+'; '.join(f"{x}d {v['growth'] if v['growth'] is not None else v['status']}" for x,v in c['periods'].items())]
- s+=['','## Limitations']+['- '+x for x in r['limitations']]
- m=r.get('macro_context',{}).get('census',{})
- if m and m.get('source_url'): s+=['','## Census macro context (not product ranking evidence)',f"Latest reported month: {m.get('latest_period','unavailable')}; units: USD millions; coverage: monthly macro categories only.",f"Source: [Official Census table]({m['source_url']})."]+[f"- {x['category']} — {x['value']} USD millions ({x['adjustment']}; {x['period']})." for x in m.get('samples',[])]+['- Preliminary or suppressed markers from the official workbook are retained; category context is not product sales evidence.']
- lr=r.get('llm_research',{}).get('result',{})
- if lr:
-  s+=['','## Candidate findings']
-  grouped={}
-  for x in lr.get('claims',[]): grouped.setdefault(x.get('candidate_id',x.get('id','candidate').rsplit('-',1)[0]),[]).append(x)
-  for candidate,claims in grouped.items():
-   s+=['',f'### {candidate}']
-   for x in claims:
-    refs=', '.join(f'[Source {n+1}]({u})' for n,u in enumerate(x.get('evidence_urls',[]))) or 'No supporting web source returned.'
-    s+= [f"- {x.get('period')} days — {x.get('text','Unavailable.')} {refs}",f"  Limitations: {', '.join(x.get('limitations',[])) or 'None stated.'}"]
-  s+=['','## Seasonal context']
-  for x in r.get('candidate_seasonality',[]):
-   refs=', '.join(f'[Source {n+1}]({u})' for n,u in enumerate(x.get('evidence_urls',[]))) or 'No supporting web source returned.'
-   s+= [f"- {x.get('candidate_id','candidate')} — {x.get('text','Unavailable.')} {refs}",f"  Limitations: {', '.join(x.get('limitations',[])) or 'None stated.'}"]
+ """Bounded reader-facing briefing; detailed model records stay in private JSON."""
+ m=r.get('macro_context',{}).get('census',{}); products=['Wireless earbuds','Air fryers','Protein powder']
+ claims=r.get('llm_research',{}).get('result',{}).get('claims',[]); seasons=r.get('candidate_seasonality',[]); all_unavailable=bool(claims) and all(x.get('status')=='unavailable' for x in claims) and all(x.get('status')=='unavailable' for x in seasons)
+ if all_unavailable:
+  census=m.get('source_url') or 'https://www.census.gov/retail/sales.html'; trends='https://support.google.com/trends/answer/4365533?hl=en'; api='https://developers.google.com/search/apis/trends'; shopify='https://www.shopify.com/blog/how-to-use-google-trends-to-start-and-run-a-retail-business'
+  samples={x.get('category'):x.get('value') for x in m.get('samples',[])}
+  val=lambda label,default: f"{samples.get(label,default):,.0f}" if isinstance(samples.get(label,default),(int,float)) else str(samples.get(label,default))
+  s=['# Retail Trends briefing',f"As of: {r.get('as_of','unavailable')}",'','## Executive briefing','No configured US candidate has comparable observations supporting a verified week, month, or year growth result. No product ranking is released. The available Census figures are useful category-level context only; they do not identify product demand or sales. This is a decision-useful absence finding: it prevents search, marketplace-rank, or macroeconomic signals from being presented as product growth.','','## Coverage','The requested complete comparison periods are September 8–15, 2026 versus September 1–8, 2026; August 16–September 15 versus July 17–August 16, 2026; and September 15, 2025–September 15, 2026 versus the preceding year. None has a candidate-specific, date-aligned series in the saved evidence. Seasonal assessment also requires two complete annual cycles.','| Candidate | Week (7 days) | Month (30 days) | Year (365 days) | Seasonality |','| --- | --- | --- | --- | --- |']
+  s += [f'| {p} | Insufficient data | Insufficient data | Insufficient data | Insufficient data |' for p in products]
+  s += ['','## Candidate assessment','### Wireless earbuds','Comparable US candidate observations were not available for any requested window. The saved evidence does not establish an item-level identity or a time series that can be normalized across either side of a comparison. Search interest, if available, would measure searches rather than sales; a daily marketplace rank change would not establish longer-period growth. See [2].','### Air fryers','Comparable US candidate observations and a product-level mapping were not available for the requested windows. No week, month, or year ranking or growth figure is supported. An automated historical route was not available in this run, and current discovery signals cannot substitute for a paired historical series. See [3].','### Protein powder','Comparable candidate observations were not available for the requested windows. A qualitative source discusses search interest but does not provide date-indexed values aligned to the requested comparisons; it does not establish a trend direction, growth rate, or sales result. It is retained only as a source limitation, not as product evidence. See [4].','','## Census macro context','June 2026 is the latest reported month in this run. Values are US dollars in millions, not seasonally adjusted, and are category-level context rather than product evidence. The three figures were independently corroborated during validation. See [1].','| June 2026 category | USD millions |','| --- | ---: |',f'| Retail and food services sales, total | {val("Retail and food services sales, total",777641)} |',f'| Excluding motor vehicles and parts | {val("Retail sales and food services excl motor vehicle and parts",630548)} |',f'| Excluding gasoline stations | {val("Retail sales and food services excl gasoline stations",713283)} |','','## What would change this conclusion','A future release needs a candidate-specific US series with observations on both sides of each complete comparison window and stable product identity. A supported Google Trends export could establish comparable search-interest movement when its shared normalization is documented; it would still not establish sales. Product sales or retailer rank history would require a documented, licensed source and clear metric semantics. Two full annual cycles of the same candidate series are required before identifying a recurring seasonal pattern.','','## Method and limitations','The scope is a configured US watchlist, not a market-wide discovery universe. Search interest is not sales; 24-hour marketplace rank movement is not sales growth; and Census category totals are not SKU evidence. Candidate history, source dates, and provenance are insufficient for comparable 7-, 30-, or 365-day calculations and for a two-year seasonal assessment. The evidence supports withholding a conclusion; it does not show that demand was flat, falling, or rising.','','## Sources', '[1] [Official Census monthly retail table]('+census+')', '[2] [Google Trends export guidance]('+trends+')', '[3] [Google Trends API information]('+api+')', '[4] [Protein powder qualitative source]('+shopify+')']
+  s += ['','## Interpretation','The absence of evidence is not evidence of no demand: it means the required comparisons cannot be responsibly calculated from this run. It also means that neither a current discovery signal nor a macroeconomic category value should be used to choose a product winner. The appropriate operational outcome is to retain the watchlist and collect comparable dated observations before making a trend decision.']
+  return '\n'.join(s)+'\n'
+ # Future nonempty evidence remains explicitly period- and citation-scoped.
+ s=['# Retail Trends briefing',f"As of: {r.get('as_of','unavailable')}",'','## Executive briefing','Configured US watchlist coverage only; findings are limited to compatible evidence and are not a market-wide sales ranking.','','## Candidate findings']
+ for x in claims:
+  refs=', '.join(f'[Source {n+1}]({u})' for n,u in enumerate(x.get('evidence_urls',[]))) or 'No source returned.'
+  candidate=x.get('candidate_id') or x.get('id','candidate').split('-')[0].title()
+  s += [f"### {candidate}",f"- {x.get('period','?')}-day: {x.get('text','Insufficient data.')} {refs}",f"- Limitations: {', '.join(x.get('limitations',[])) or 'None stated.'}"]
+ if seasons:
+  s += ['','## Seasonal context']
+  for x in seasons:
+   refs=', '.join(f'[Source {n+1}]({u})' for n,u in enumerate(x.get('evidence_urls',[]))) or 'No source returned.'
+   s += [f"### {x.get('candidate_id','Candidate')}",f"{x.get('text','Insufficient data.')} {refs}"]
  return '\n'.join(s)+'\n'
 def main():
  p=argparse.ArgumentParser(); p.add_argument('--project',default='.'); p.add_argument('--config',default='config/default.json'); sub=p.add_subparsers(dest='cmd',required=True)

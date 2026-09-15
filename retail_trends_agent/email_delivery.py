@@ -51,7 +51,7 @@ def _rendered_message(d,runid,as_of,output,live_test):
  out=Path(d)/'runtime'/'runs'/runid/'output'; out.mkdir(parents=True,exist_ok=True); pdf=render_pdf(output,out/'retail-trends-briefing.pdf')
  label='APPROVED' if output['validation']['approved'] else ('LIVE TEST — PRELIMINARY RESEARCH — NOT APPROVED' if live_test else 'PRELIMINARY RESEARCH — NOT APPROVED')
  msg=EmailMessage(); msg['From']=config(d)[0]['SMTP_SENDER']; msg['To']=', '.join(RECIPIENTS); msg['Subject']=(f'[LIVE TEST — {"APPROVED" if output["validation"]["approved"] else "NOT APPROVED"}] Retail Trends — {as_of} — {runid}' if live_test else f'Retail Trends {label} — {as_of}'); msg['Message-ID']='<retail-'+('live-test-' if live_test else '')+hashlib.sha256(runid.encode()).hexdigest()[:24]+'@local>'
- msg.set_content(plain_text(output)); msg.add_alternative(email_html(output,live_test),subtype='html'); msg.add_attachment(pdf.read_bytes(),maintype='application',subtype='pdf',filename='retail-trends-briefing.pdf'); return msg,pdf
+ msg.set_content(plain_text(output),charset='utf-8'); msg.add_alternative(email_html(output,live_test),subtype='html',charset='utf-8'); msg.add_attachment(pdf.read_bytes(),maintype='application',subtype='pdf',filename='retail-trends-briefing.pdf'); return msg,pdf
 def _as_of_from_markdown(markdown):
  for line in markdown.splitlines():
   if line.startswith('As of: '): return line.removeprefix('As of: ').strip() or 'current'

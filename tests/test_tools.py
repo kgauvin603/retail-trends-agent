@@ -31,8 +31,8 @@ def test_email_output_is_exact_allowlist_and_mime_excludes_internal(tmp_path,mon
  dto=tools.build_email_output('# Report\nAs of: 2026-09-15\nCitation: https://example.test\nLimit: missing history',False,{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['missing history']},'quality':{'status':'pass','reasons':[]}},[{'id':'x','reasons':['missing history']}])
  assert set(dto)=={'report_markdown','validation'} and 'https://example.test' in dto['report_markdown']
  monkeypatch.setattr(mail,'config',lambda b:({'SMTP_HOST':'h','SMTP_PORT':'587','SMTP_SENDER':'s@test','SMTP_USERNAME':'u','SMTP_PASSWORD':'p','DELIVERY_ENABLED':'1','SMTP_TLS_MODE':'starttls'},[]))
- out=mail.live_test_output(tmp_path,'safe','2026-09-15',dto,True); msg=BytesParser(policy=policy.default).parsebytes((tmp_path/'runtime/runs/safe/live-test.eml').read_bytes()); blob='\n'.join(p.get_content() for p in msg.walk() if p.get_content_type() in ('text/plain','text/html')); pdf=next(p.get_payload(decode=True) for p in msg.walk() if p.get_content_type()=='application/pdf')
- assert out['status']=='dry_run' and pdf.startswith(b'%PDF') and all(x not in blob for x in ('TOP_SECRET','/internal/path','response_id','prompt','usage'))
+ out=mail.live_test_output(tmp_path,'safe','2026-09-15',dto,True); msg=BytesParser(policy=policy.default).parsebytes((tmp_path/'runtime/runs/safe/live-test.eml').read_bytes()); blob='\n'.join(p.get_content() for p in msg.walk() if p.get_content_type() in ('text/plain','text/html')); pdf=next(p.get_payload(decode=True) for p in msg.walk() if p.get_content_type()=='application/pdf'); html_part=next(p for p in msg.walk() if p.get_content_type()=='text/html')
+ assert out['status']=='dry_run' and pdf.startswith(b'%PDF') and html_part.get_content_charset()=='utf-8' and '<meta charset="utf-8">' in html_part.get_content() and all(x not in blob for x in ('TOP_SECRET','/internal/path','response_id','prompt','usage'))
  bad=json.loads(json.dumps(dto)); bad['validation']['nested']={'TOP_SECRET':'x'}
  try: tools.validate_email_output(bad); assert False
  except ValueError: pass
@@ -78,3 +78,16 @@ def test_markdown_link_label_is_clickable():
  from retail_trends_agent.rendering import email_html
  dto=tools.build_email_output('# R\n[Official source](https://example.test/census)',False,{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['history']},'quality':{'status':'pass','reasons':[]}},[])
  assert '>Official source</a>' in email_html(dto) and '[Official source]' not in email_html(dto)
+def test_unavailable_briefing_excludes_internal_handoff_fields_and_orphans():
+ from retail_trends_agent.cli import markdown
+ from retail_trends_agent.rendering import email_html, render_pdf
+ import fitz, tempfile
+ report={'as_of':'2026-09-15','llm_research':{'result':{'claims':[{'status':'unavailable','id':'wireless-earbuds-us-7','text':'history_available=false observed_sources period_statuses','limitations':[]}]}},'macro_context':{'census':{'latest_period':'2026-06-01','source_url':'https://example.test/census','samples':[]}}}
+ text=markdown(report)
+ dto=tools.build_email_output(text,False,{'accuracy':{'status':'warn','reasons':['provenance incomplete']},'completeness':{'status':'fail','reasons':['history missing']},'quality':{'status':'warn','reasons':['labels retained']}},[]); html=email_html(dto); pdf=render_pdf(dto,tempfile.NamedTemporaryFile(suffix='.pdf',delete=False).name); extracted=''.join(page.get_text() for page in fitz.open(pdf)); bad=('history_available','observed_sources','period_statuses','handoff','credential','approved_claim_count','web_search_completed'); lines=text.splitlines()
+ assert all(x not in text and x not in html and x not in extracted for x in bad) and '### Wireless earbuds' in text and all(lines[i+1] for i,x in enumerate(lines[:-1]) if x.startswith('### '))
+def test_delivery_summary_is_conditional_not_a_june_or_missing_history_template():
+ det={'report':{'candidates':[{'periods':{'7':{'status':'ok'},'30':{'status':'ok'},'365':{'status':'ok'}}}], 'macro_context':{'census':{'latest_period':'2027-02-01'}}},'dimensions':{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'pass','reasons':[]},'quality':{'status':'pass','reasons':[]}}}
+ rejected={'status':'ok','result':{'accuracy':{'status':'fail','reasons':['macro value is wrong']},'completeness':{'status':'pass','reasons':[]},'quality':{'status':'pass','reasons':[]},'claims':[]}}
+ dims,_=tools.delivery_summary(det,rejected,False)
+ assert 'June 2026' not in dims['accuracy']['reasons'][0] and 'corroborated' not in dims['accuracy']['reasons'][0] and 'missing' not in dims['completeness']['reasons'][0]
