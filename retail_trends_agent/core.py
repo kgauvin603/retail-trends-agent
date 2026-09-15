@@ -84,7 +84,9 @@ def seasonal(series, as_of):
     return sum(yearly)/2,'no evidenced recurring seasonal uplift'
 def research(con, as_of, top_n):
     groups=defaultdict(list)
-    for r in read_rows(con): groups[(r['source'],r['product'],r['geography'],r['metric'],r['unit'])].append(r)
+    for r in read_rows(con):
+      # Census is explicitly macro context, never a candidate/product ranking input.
+      if r['source'] != 'census': groups[(r['source'],r['product'],r['geography'],r['metric'],r['unit'])].append(r)
     candidates=[]
     for key,series in groups.items():
       # Google normalized series must be imported from one calibrated batch; never combine separately normalized pulls.

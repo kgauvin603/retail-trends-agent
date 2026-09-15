@@ -56,6 +56,7 @@ def collect_census(rawdir, con=None):
         book=openpyxl.load_workbook(io.BytesIO(data.content),read_only=True,data_only=True)
         sheets=list(book.worksheets)
        else: raise ValueError('unsupported Census workbook format')
+       from openpyxl.utils import get_column_letter
        rows=[]; refs=[]
        for sheet in sheets:
         matrix=list(sheet.iter_rows(values_only=True)); headers=matrix[4] if len(matrix)>4 else []
@@ -68,9 +69,10 @@ def collect_census(rawdir, con=None):
          code=str(row[0]).strip() if row and row[0] not in (None,'') else 'aggregate'
          for cix,period in periods.items():
           if cix<len(row) and isinstance(row[cix],(int,float)):
-           rows.append(('census','category:'+code+' '+label,'US','monthly_retail_sales_'+mode,'million_usd',period,float(row[cix]),xls,now(),str(p),h,'Official Census MRTS macro category context; not SKU/product',0)); refs.append({'sheet':sheet.title,'cell':sheet.cell(rix+1,cix+1).coordinate,'period':period,'value':float(row[cix]),'category':label,'adjustment':mode})
+           rows.append(('census','category:'+code+' '+label,'US','monthly_retail_sales_'+mode,'million_usd',period,float(row[cix]),xls,now(),str(p),h,'Official Census MRTS macro category context; not SKU/product',0)); refs.append({'sheet':sheet.title,'cell':get_column_letter(cix+1)+str(rix+1),'period':period,'value':float(row[cix]),'category':label,'adjustment':mode})
        if con and rows: insert(con,rows)
-       return {'status':'collected','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':len(rows),'latest_period':max(x['period'] for x in refs),'sample_cells':refs[-3:],'scope':'macro category context only; units millions USD; adjusted and not-adjusted separated'}
+       latest=max(x['period'] for x in refs); samples=[x for x in refs if x['period']==latest][:3]
+       return {'status':'collected','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':len(rows),'latest_period':latest,'sample_cells':samples,'scope':'macro category context only; units millions USD; adjusted and not-adjusted separated'}
       except Exception as e: return {'status':'unavailable','reason':'CENSUS fallback failed: '+type(e).__name__,'official_page':fallback,'retrieved_at':now()}
     url='https://api.census.gov/data/timeseries/eits/mrtsadv?get=data_type_code,time_slot_id,seasonally_adj,category_code,cell_value,error_data&for=us:*&time=from+2024-01&key='+key
     err=None
