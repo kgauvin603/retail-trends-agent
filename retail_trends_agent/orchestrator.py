@@ -6,6 +6,7 @@ from pathlib import Path
 from .core import db, research
 from .providers import doctor, collect_census, collect_google_rss, collect_google_historical, collect_amazon_movers
 from .email_delivery import deliver
+from .llm_agents import research as llm_research, validate as llm_validate
 
 def atomic(path,obj):
  path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,indent=2)+'\n'); os.replace(tmp,path)
@@ -29,6 +30,7 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)[-1]; source=json.loads(prior.read_text())['source_status']
  else: source={'census':collect_census(base/'data'/'live',con),'google_trends_historical':collect_google_historical(base/'data'/'live',con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
  report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); report['macro_context']={'census':{'status':source['census'].get('status'),'observations':source['census'].get('observations_inserted',0),'latest_period':source['census'].get('latest_period'),'samples':source['census'].get('sample_cells',[]),'source_url':source['census'].get('url'),'retrieved_at':source['census'].get('retrieved_at'),'label':'US monthly category macro context; not product ranking evidence'}}; atomic(out/'research.json',report)
+ llm_r=llm_research(base,{'as_of':report['as_of'],'source_status':source,'macro_context':report['macro_context']}); report['llm_research']=llm_r; atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
  except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}
@@ -37,6 +39,7 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   except json.JSONDecodeError: result={'ok':False,'error':'validator malformed output'}
   if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
  atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':bool(result.get('ok'))}; atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
+ llm_v=llm_validate(base,hashlib.sha256((out/'final.json').read_bytes()).hexdigest()); final['llm_validation']=llm_v; atomic(out/'final.json',final)
  status='approved' if result.get('ok') else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error')});
  body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
  safe_validation={'contract_version':result.get('contract_version'),'ok':result.get('ok'),'dimensions':result.get('dimensions',{}),'status':status}
