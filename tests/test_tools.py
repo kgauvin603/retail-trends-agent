@@ -1,0 +1,36 @@
+import json
+from email import policy
+from email.parser import BytesParser
+from retail_trends_agent import tools
+from retail_trends_agent import email_delivery as mail
+
+def valid_result():
+ return {'status':'ok','result':{'claims':[{'id':str(p),'text':'history unavailable','evidence_type':'unavailable','period':str(p),'status':'unavailable','evidence_urls':[],'source_dates':[],'limitations':['missing history']} for p in (7,30,365)],'seasonality':{'status':'unavailable','text':'missing two annual cycles','evidence_urls':[],'limitations':['missing history']},'limitations':['watchlist']}}
+def handoff(name): return {'as_of':'2026-09-15','configured_candidates':[{'candidate_id':name}],'comparison_windows':{},'observed_history_coverage':[],'provider_status':{}}
+def test_six_tools_and_candidate_checkpoint_isolation(tmp_path,monkeypatch):
+ names=set(tools.registry().manifest()); assert names=={'collect_data','research_candidate','calculate_trends','build_report','validate_report','send_report'}
+ calls=[]; monkeypatch.setattr(tools,'llm_research',lambda base,h: calls.append(h['configured_candidates'][0]['candidate_id']) or valid_result())
+ a=tools.research_candidate(tmp_path,handoff('a'),tmp_path/'checkpoints'); b=tools.research_candidate(tmp_path,handoff('b'),tmp_path/'checkpoints'); again=tools.research_candidate(tmp_path,handoff('a'),tmp_path/'checkpoints')
+ assert calls==['a','b'] and a['checkpoint']=='miss' and b['checkpoint']=='miss' and again['checkpoint']=='hit'
+def test_email_output_is_exact_allowlist_and_mime_excludes_internal(tmp_path,monkeypatch):
+ dto=tools.build_email_output('# Report\nAs of: 2026-09-15\nCitation: https://example.test\nLimit: missing history',False,{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['missing history']},'quality':{'status':'pass','reasons':[]}},[{'id':'x','reasons':['missing history']}])
+ assert set(dto)=={'report_markdown','validation'} and 'https://example.test' in dto['report_markdown']
+ monkeypatch.setattr(mail,'config',lambda b:({'SMTP_HOST':'h','SMTP_PORT':'587','SMTP_SENDER':'s@test','SMTP_USERNAME':'u','SMTP_PASSWORD':'p','DELIVERY_ENABLED':'1','SMTP_TLS_MODE':'starttls'},[]))
+ out=mail.live_test_output(tmp_path,'safe','2026-09-15',dto,True); msg=BytesParser(policy=policy.default).parsebytes((tmp_path/'runtime/runs/safe/live-test.eml').read_bytes()); blob='\n'.join(p.get_content() if p.get_content_maintype()=='text' else p.get_payload(decode=True).decode() for p in msg.walk() if p.get_content_disposition()=='attachment')
+ assert out['status']=='dry_run' and all(x not in blob for x in ('TOP_SECRET','/internal/path','response_id','prompt','usage'))
+ bad=json.loads(json.dumps(dto)); bad['validation']['nested']={'TOP_SECRET':'x'}
+ try: tools.validate_email_output(bad); assert False
+ except ValueError: pass
+def test_output_budget_default_is_32000(tmp_path,monkeypatch):
+ from retail_trends_agent import llm_agents
+ monkeypatch.setattr(llm_agents,'dotenv',lambda p:{'OPENAI_API_KEY':'x','LLM_RESEARCH_EFFORT':'max'})
+ d=llm_agents.doctor(tmp_path); assert d['research_max_output_tokens']==32000 and d['validator_max_output_tokens']==32000
+def test_three_candidate_pipeline_builds_clean_handoff_and_mime(tmp_path,monkeypatch):
+ cfg={'products':['wireless earbuds','air fryer','protein powder'],'geography':'US','top_n':3}; calc={'as_of':'2026-09-15','candidates':[],'rankings':{},'limitations':['missing history']}; source={'google':{'status':'unconfigured','raw_file':'/internal/path','prompt':'TOP_SECRET'}}
+ hands=tools.candidate_inputs(calc,cfg,source); assert [h['configured_candidates'][0]['candidate_id'] for h in hands]==cfg['products'] and all('/internal' not in json.dumps(h) and 'TOP_SECRET' not in json.dumps(h) for h in hands)
+ monkeypatch.setattr(tools,'llm_research',lambda *a,**k:valid_result())
+ results=[tools.research_candidate(tmp_path,h,tmp_path/'c') for h in hands]; report=tools.build_report(calc,source,results,'run')['report']
+ det={'ok':False,'dimensions':{'accuracy':{'status':'pass','reasons':[]},'completeness':{'status':'fail','reasons':['missing history']},'quality':{'status':'pass','reasons':[]}}}; checked=tools.validate_report(tmp_path,report,det,False); assert checked['llm_validation']['reason']=='deterministic_failed'
+ dto=tools.build_email_output('# Report\nCitation: https://example.test\nLimit: missing history',False,det['dimensions'],[]); monkeypatch.setattr(mail,'config',lambda b:({'SMTP_HOST':'h','SMTP_PORT':'587','SMTP_SENDER':'s@test','SMTP_USERNAME':'u','SMTP_PASSWORD':'p','DELIVERY_ENABLED':'1','SMTP_TLS_MODE':'starttls'},[])); sent=[]; monkeypatch.setattr(mail,'_smtp_send',lambda *a:sent.append(1) or {})
+ assert mail.deliver_output(tmp_path,'x','approved',dto,False,tools.email_output_sha(dto))['status']=='suppressed' and not sent
+ approved=json.loads(json.dumps(dto)); approved['validation']['approved']=True; assert mail.deliver_output(tmp_path,'y','approved',approved,False,'wrong')['reason']=='approved_output_tampered' and not sent

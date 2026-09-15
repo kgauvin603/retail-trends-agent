@@ -1,0 +1,90 @@
+"""Six narrow callable tools used by the weekly orchestrator.
+
+The registry is deliberately not a general agent runtime: only collectors may touch
+providers, only research/validation may call their respective model adapters, and
+only send_report may call the mail transport.
+"""
+import hashlib, json
+from dataclasses import dataclass
+from pathlib import Path
+from .core import research, windows
+from .providers import collect_census, collect_google_historical, collect_google_rss, collect_amazon_movers
+from .llm_agents import research as llm_research, validate as llm_validate
+
+@dataclass(frozen=True)
+class ToolSpec:
+ name:str; permissions:tuple; input_keys:tuple; output_keys:tuple; handler:object
+class Registry:
+ def __init__(self): self._tools={}
+ def register(self,spec): self._tools[spec.name]=spec
+ def call(self,name,**kwargs):
+  spec=self._tools[name]
+  extra=set(kwargs)-set(spec.input_keys)
+  if extra: raise ValueError(name+': unexpected input '+','.join(sorted(extra)))
+  out=spec.handler(**kwargs)
+  if not isinstance(out,dict) or not set(out)<=set(spec.output_keys): raise ValueError(name+': output contract violation')
+  return out
+ def manifest(self): return {k:{'permissions':v.permissions,'input_keys':v.input_keys,'output_keys':v.output_keys} for k,v in self._tools.items()}
+def sha(value): return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+def _safe_status(source):
+ return {k:{a:v.get(a) for a in ('status','reason','url','geography','required_access') if a in v} for k,v in source.items() if isinstance(v,dict)}
+def collect_data(base,con,cfg,replay=False):
+ if replay:return {'source_status':{'replay':{'status':'replay_no_network'}}}
+ raw=Path(base)/'data'/'live'
+ return {'source_status':{'census':collect_census(raw,con),'google_trends_historical':collect_google_historical(raw,con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(raw),'amazon_movers':collect_amazon_movers(raw),'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}}
+def calculate_trends(con,as_of,top_n): return {'calculation':research(con,as_of,top_n)}
+def candidate_inputs(calculation,cfg,source_status):
+ out=[]
+ for name in cfg.get('products',[]):
+  found=[c for c in calculation.get('candidates',[]) if c.get('product')==name]
+  out.append({'as_of':calculation['as_of'],'geography':cfg.get('geography','US'),'comparison_windows':{str(n):{'current':[str(a),str(b)],'prior':[str(c),str(d)]} for n,(a,b,c,d) in windows(calculation['as_of']).items()},'configured_candidates':[{'candidate_id':name,'display_name':name,'identity_type':'configured_search_query_not_sku'}],'observed_history_coverage':[{'candidate_id':name,'history_available':bool(found),'observed_sources':sorted({x.get('source') for x in found if x.get('source')}),'period_statuses':[x.get('periods',{}) for x in found]}],'provider_status':_safe_status(source_status)})
+ return out
+def research_candidate(base,handoff,checkpoint_dir):
+ """One candidate only; only schema-valid completed results are checkpointed."""
+ candidate=handoff['configured_candidates'][0]['candidate_id']; key=sha({'candidate':candidate,'as_of':handoff['as_of'],'handoff':handoff}); p=Path(checkpoint_dir)/(key+'.json')
+ if p.exists():
+  cached=json.loads(p.read_text())
+  if cached.get('status')=='ok': return {'candidate_id':candidate,'checkpoint':'hit','result':cached}
+ result=llm_research(base,handoff)
+ if result.get('status')=='ok':
+  p.parent.mkdir(parents=True,exist_ok=True); p.write_text(json.dumps(result,indent=2)+'\n')
+ return {'candidate_id':candidate,'checkpoint':'miss','result':result}
+def build_report(calculation,source_status,candidate_research,run_id):
+ report={**calculation,'run_id':run_id,'source_status':source_status,'candidate_research':candidate_research}
+ claims=[]; seasons=[]
+ for item in candidate_research:
+  result=item.get('result',{}).get('result',{})
+  for claim in result.get('claims',[]): claims.append({**claim,'id':item.get('candidate_id','candidate')+'-'+claim.get('id','claim'),'text':item.get('candidate_id','candidate')+': '+claim.get('text','')})
+  if result.get('seasonality'): seasons.append({'candidate_id':item.get('candidate_id'),'seasonality':result['seasonality']})
+ report['llm_research']={'status':'ok' if candidate_research and all(x.get('result',{}).get('status')=='ok' for x in candidate_research) else 'failed','result':{'claims':claims,'seasonality':{'status':'unavailable','text':'Candidate seasonality results: '+json.dumps(seasons,sort_keys=True),'evidence_urls':[],'limitations':[]}}}
+ report['macro_context']={'census':{'status':source_status.get('census',{}).get('status'),'latest_period':source_status.get('census',{}).get('latest_period'),'samples':source_status.get('census',{}).get('sample_cells',[]),'source_url':source_status.get('census',{}).get('url'),'label':'US monthly category macro context; not product ranking evidence'}}
+ return {'report':report}
+def validate_report(base,report,deterministic,allow_llm=True):
+ llm={'status':'skipped','reason':'deterministic_failed'}
+ if allow_llm and deterministic.get('ok'): llm=llm_validate(base,report)
+ return {'deterministic':deterministic,'llm_validation':llm}
+def build_email_output(markdown,approved,dimensions,claim_reasons):
+ """Strict generated-output DTO. No agent state, raw evidence, or transport metadata."""
+ dto={'report_markdown':markdown,'validation':{'approved':bool(approved),'accuracy':dimensions.get('accuracy',{}),'completeness':dimensions.get('completeness',{}),'quality':dimensions.get('quality',{}),'claim_reasons':claim_reasons}}
+ validate_email_output(dto); return dto
+def email_output_sha(dto):
+ validate_email_output(dto); return sha(dto)
+def validate_email_output(dto):
+ if set(dto)!={'report_markdown','validation'} or not isinstance(dto['report_markdown'],str): raise ValueError('email output keys')
+ v=dto['validation']
+ if set(v)!={'approved','accuracy','completeness','quality','claim_reasons'} or not isinstance(v['approved'],bool): raise ValueError('email validation keys')
+ for d in ('accuracy','completeness','quality'):
+  x=v[d]
+  if not isinstance(x,dict) or set(x)!={'status','reasons'} or x['status'] not in ('pass','warn','fail') or not isinstance(x['reasons'],list) or not all(isinstance(y,str) for y in x['reasons']): raise ValueError('email dimension')
+ if not isinstance(v['claim_reasons'],list) or not all(isinstance(x,dict) and set(x)=={'id','reasons'} and isinstance(x['id'],str) and isinstance(x['reasons'],list) and all(isinstance(y,str) for y in x['reasons']) for x in v['claim_reasons']): raise ValueError('email claim reasons')
+ return True
+def registry():
+ r=Registry()
+ r.register(ToolSpec('collect_data',('provider_network','sqlite_evidence_write'),('base','con','cfg','replay'),('source_status',),collect_data))
+ r.register(ToolSpec('research_candidate',('responses_web_search','checkpoint_write'),('base','handoff','checkpoint_dir'),('candidate_id','checkpoint','result'),research_candidate))
+ r.register(ToolSpec('calculate_trends',('sqlite_read',),('con','as_of','top_n'),('calculation',),calculate_trends))
+ r.register(ToolSpec('build_report',(),('calculation','source_status','candidate_research','run_id'),('report',),build_report))
+ r.register(ToolSpec('validate_report',('responses_web_search','deterministic_validation'),('base','report','deterministic','allow_llm'),('deterministic','llm_validation'),validate_report))
+ # send_report is orchestrator-owned because it alone receives a mail transport envelope.
+ r.register(ToolSpec('send_report',('smtp_transport',),('sender',),('delivery',),lambda sender:{'delivery':sender()}))
+ return r

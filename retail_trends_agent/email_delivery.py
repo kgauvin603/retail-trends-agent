@@ -38,6 +38,16 @@ def deliver(base, runid, status, html, md, validation, dry_run=False):
   client.login(d['SMTP_USERNAME'],d['SMTP_PASSWORD']); refused=client.send_message(msg); client.quit(); return {'status':'accepted' if not refused else 'partial','accepted':[x for x in RECIPIENTS if x not in refused],'refused':sorted(refused),'inbox_delivery_not_verified':True}
  except smtplib.SMTPAuthenticationError as e:return {'status':'failed','reason':'authentication_rejected','smtp_code':e.smtp_code,'ambiguous':False}
  except Exception as e:return {'status':'failed','reason':type(e).__name__,'ambiguous':True}
+def deliver_output(base,runid,status,output,dry_run=False,expected_sha=None):
+ """Scheduled transport accepts only the generated-output DTO, never a report object."""
+ from .tools import validate_email_output, email_output_sha
+ try: validate_email_output(output)
+ except ValueError: return {'status':'failed','reason':'email_output_contract','ambiguous':False}
+ if expected_sha and email_output_sha(output)!=expected_sha: return {'status':'failed','reason':'approved_output_tampered','ambiguous':False}
+ if not output['validation']['approved']: return {'status':'suppressed','reason':'incomplete_or_failed_quality'}
+ validation=json.dumps(output['validation'],indent=2)
+ html='<html><body><h1>Retail trends '+('APPROVED' if output['validation']['approved'] else 'NOT APPROVED')+'</h1><p>See generated attachments.</p></body></html>'
+ return deliver(base,runid,status,html,output['report_markdown'],validation,dry_run)
 def _safe_attachments(html, md, validation):
  for forbidden in ('/home/','raw_file','SMTP_','GITHUB_TOKEN','password'):
   if forbidden.lower() in (html+md+validation).lower(): return False
@@ -68,3 +78,8 @@ def live_test_delivery(base,runid,as_of,approved,md,validation,dry_run=False,val
  except smtplib.SMTPAuthenticationError as e: result={'status':'failed','reason':'authentication_rejected','smtp_code':e.smtp_code,'ambiguous':False,'message_id':msg['Message-ID']}
  except Exception as e: result={'status':'failed','reason':type(e).__name__,'ambiguous':True,'message_id':msg['Message-ID']}
  marker.write_text(json.dumps(result,indent=2)+'\n'); return result
+def live_test_output(base,runid,as_of,output,dry_run=False,validator_status='not_recorded'):
+ from .tools import validate_email_output
+ try: validate_email_output(output)
+ except ValueError: return {'status':'failed','reason':'email_output_contract','ambiguous':False}
+ return live_test_delivery(base,runid,as_of,output['validation']['approved'],output['report_markdown'],json.dumps(output['validation'],indent=2),dry_run,validator_status)

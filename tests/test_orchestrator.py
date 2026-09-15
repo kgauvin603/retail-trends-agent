@@ -16,20 +16,21 @@ def test_period_approval_and_tamper(tmp_path):
  assert not review(report,con)['ok']
 def test_run_no_data_preserves_last_good_and_hook(tmp_path,monkeypatch):
  (tmp_path/'data').mkdir(); (tmp_path/'runtime').mkdir(); (tmp_path/'runtime'/'last-good.json').write_text('{"old":true}')
- monkeypatch.setattr(orchestrator,'collect_census',lambda *a,**k:{'status':'unavailable','reason':'test'})
+ from retail_trends_agent import tools
+ monkeypatch.setattr(tools,'collect_data',lambda *a,**k:{'source_status':{'census':{'status':'unavailable','reason':'test'}}})
  out=orchestrator.run(tmp_path,'2025-01-15',1)
  assert out['status']=='incomplete' and json.loads((tmp_path/'runtime'/'last-good.json').read_text())=={'old':True}
 def test_overlap(tmp_path):
  (tmp_path/'data').mkdir(); (tmp_path/'runtime').mkdir(); lock=open(tmp_path/'runtime'/'weekly.lock','w'); import fcntl; fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
  assert orchestrator.run(tmp_path)['status']=='overlap'
 def test_crash_timeout_and_malformed_fail_closed(tmp_path,monkeypatch):
- (tmp_path/'data').mkdir(); monkeypatch.setattr(orchestrator,'collect_census',lambda *a,**k:{'status':'unavailable'})
+ (tmp_path/'data').mkdir(); from retail_trends_agent import tools; monkeypatch.setattr(tools,'collect_data',lambda *a,**k:{'source_status':{'census':{'status':'unavailable'}}})
  monkeypatch.setattr(orchestrator.subprocess,'run',lambda *a,**k: (_ for _ in ()).throw(subprocess.TimeoutExpired('x',1)))
  assert orchestrator.run(tmp_path)['status']=='incomplete'
  monkeypatch.setattr(orchestrator.subprocess,'run',lambda *a,**k:type('P',(),{'stdout':'not json','returncode':0})())
  assert orchestrator.run(tmp_path)['status']=='incomplete'
 def test_arbitrary_json_contract_fails(tmp_path,monkeypatch):
- (tmp_path/'data').mkdir(); monkeypatch.setattr(orchestrator,'collect_census',lambda *a,**k:{'status':'unavailable'})
+ (tmp_path/'data').mkdir(); from retail_trends_agent import tools; monkeypatch.setattr(tools,'collect_data',lambda *a,**k:{'source_status':{'census':{'status':'unavailable'}}})
  fake={'contract_version':1,'ok':True,'dimensions':{'accuracy':{'status':'pass','reasons':[]}},'report':{}}
  monkeypatch.setattr(orchestrator.subprocess,'run',lambda *a,**k:type('P',(),{'stdout':json.dumps(fake),'returncode':0})())
  assert orchestrator.run(tmp_path)['status']=='incomplete'

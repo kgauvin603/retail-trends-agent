@@ -3,10 +3,9 @@ import fcntl, json, os, subprocess, sys, uuid, hashlib
 import html
 from datetime import datetime, timezone
 from pathlib import Path
-from .core import db, research, windows
-from .providers import doctor, collect_census, collect_google_rss, collect_google_historical, collect_amazon_movers
-from .email_delivery import deliver
-from .llm_agents import research as llm_research, validate as llm_validate
+from .core import db, windows
+from .email_delivery import deliver_output
+from .tools import registry, candidate_inputs, build_email_output, email_output_sha
 
 def atomic(path,obj):
  path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,indent=2)+'\n'); os.replace(tmp,path)
@@ -65,13 +64,18 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
  try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except BlockingIOError: return {'status':'overlap','exit_code':3,'reason':'another run holds lock'}
  runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]; out=runtime/'runs'/runid; out.mkdir(parents=True); con=db(base/'data'/'retail.sqlite')
- cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else {'products':[],'geography':'US'}
+ cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else {'products':[],'geography':'US','top_n':10}
+ tools=registry()
  if replay:
-  prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)[-1]; source=json.loads(prior.read_text())['source_status']
- else: source={'census':collect_census(base/'data'/'live',con),'google_trends_historical':collect_google_historical(base/'data'/'live',con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
- report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); report['macro_context']={'census':{'status':source['census'].get('status'),'observations':source['census'].get('observations_inserted',0),'latest_period':source['census'].get('latest_period'),'samples':source['census'].get('sample_cells',[]),'source_url':source['census'].get('url'),'retrieved_at':source['census'].get('retrieved_at'),'label':'US monthly category macro context; not product ranking evidence'}}; atomic(out/'research.json',report)
- handoff=research_handoff(report,cfg)
- llm_r={'status':'replay_no_network'} if replay else llm_research(base,handoff); report['llm_handoff']=handoff; report['llm_research']=llm_r; atomic(out/'research.json',report)
+  prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)
+  source=json.loads(prior[-1].read_text())['source_status'] if prior else {'replay':{'status':'unavailable','reason':'no prior source snapshot'}}
+ else: source=tools.call('collect_data',base=base,con=con,cfg=cfg,replay=False)['source_status']
+ calculation=tools.call('calculate_trends',con=con,as_of=as_of or datetime.now(timezone.utc).date().isoformat(),top_n=cfg.get('top_n',10))['calculation']
+ handoffs=candidate_inputs(calculation,cfg,source); maximum=min(len(handoffs),int(cfg.get('max_research_candidates',3)))
+ candidate_research=[]
+ for handoff in handoffs[:maximum]:
+  candidate_research.append({'handoff_digest':hashlib.sha256(json.dumps(handoff,sort_keys=True).encode()).hexdigest(),**tools.call('research_candidate',base=base,handoff=handoff,checkpoint_dir=runtime/'checkpoints')}) if not replay else candidate_research.append({'candidate_id':handoff['configured_candidates'][0]['candidate_id'],'checkpoint':'replay','result':{'status':'replay_no_network'}})
+ report=tools.call('build_report',calculation=calculation,source_status=source,candidate_research=candidate_research,run_id=runid)['report']; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
  except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}
@@ -80,13 +84,14 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   except json.JSONDecodeError: result={'ok':False,'error':'validator malformed output'}
   if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
  atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':False}; atomic(out/'final.json',final)
- llm_v={'status':'replay_no_network'} if replay else (llm_validate(base,safe_for_llm(final)) if llm_r.get('status')=='ok' else {'status':'skipped','reason':'research_failed'}); final['llm_validation']=llm_v
+ delivered_markdown=markdown(final)
+ validated=tools.call('validate_report',base=base,report={'report_markdown':delivered_markdown,'report':safe_for_llm(final)},deterministic=result,allow_llm=not replay and report.get('llm_research',{}).get('status')=='ok'); llm_v=validated['llm_validation']; final['llm_validation']=llm_v
  astra=llm_v.get('result',{}); astra_ok=llm_v.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==llm_v.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
  final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
  status='approved' if final['orchestration']['released'] else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error'),'llm_validator_status':llm_v.get('status')});
  body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
- safe_validation={'contract_version':result.get('contract_version'),'ok':result.get('ok'),'dimensions':result.get('dimensions',{}),'status':status}
- delivery=deliver(base,runid,status,body,markdown(final),json.dumps(safe_validation,indent=2),dry_run=email_dry_run); atomic(out/'delivery.json',delivery)
+ dimensions=result.get('dimensions',{}); dimensions={d:dimensions.get(d,{'status':'fail','reasons':['validator contract unavailable']}) for d in ('accuracy','completeness','quality')}; claim_reasons=[{'id':x.get('claim','deterministic'),'reasons':x.get('reasons',[])} for x in result.get('report',{}).get('validation',{}).get('checks',[])]; dto=build_email_output(delivered_markdown,final['orchestration']['released'],dimensions,claim_reasons); output_sha=email_output_sha(dto); final['orchestration']['email_output_sha256']=output_sha
+ delivery=tools.call('send_report',sender=lambda:deliver_output(base,runid,status,dto,dry_run=email_dry_run,expected_sha=output_sha))['delivery']; atomic(out/'delivery.json',delivery)
  if status=='approved':
   atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))
  fd.close()

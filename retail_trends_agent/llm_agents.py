@@ -14,9 +14,12 @@ def config(base):
  if effort=='ultra': errors.append('ultra is unsupported for gpt-5.6-sol; choose none/low/medium/high/xhigh/max')
  if effort and effort not in ('none','low','medium','high','xhigh','max'): errors.append('unsupported researcher effort')
  if d.get('LLM_VALIDATOR_EFFORT','high')!='high': errors.append('validator effort must be high')
- return {'key':d.get('OPENAI_API_KEY',''),'research_effort':effort,'validator_effort':d.get('LLM_VALIDATOR_EFFORT','high'),'errors':errors}
+ def limit(name):
+  try: return min(32000,max(1024,int(d.get(name,'32000'))))
+  except ValueError: errors.append(name+' must be an integer'); return 32000
+ return {'key':d.get('OPENAI_API_KEY',''),'research_effort':effort,'validator_effort':d.get('LLM_VALIDATOR_EFFORT','high'),'research_max_output_tokens':limit('LLM_RESEARCH_MAX_OUTPUT_TOKENS'),'validator_max_output_tokens':limit('LLM_VALIDATOR_MAX_OUTPUT_TOKENS'),'errors':errors}
 def doctor(base):
- c=config(base); return {'configured':bool(c['key']) and not c['errors'] and bool(c['research_effort']),'research_model':RESEARCH_MODEL,'research_effort':c['research_effort'],'validator_model':VALIDATOR_MODEL,'validator_effort':c['validator_effort'],'request_timeout_seconds':REQUEST_TIMEOUT_SECONDS,'errors':c['errors'],'key_present':bool(c['key'])}
+ c=config(base); return {'configured':bool(c['key']) and not c['errors'] and bool(c['research_effort']),'research_model':RESEARCH_MODEL,'research_effort':c['research_effort'],'research_max_output_tokens':c['research_max_output_tokens'],'validator_model':VALIDATOR_MODEL,'validator_effort':c['validator_effort'],'validator_max_output_tokens':c['validator_max_output_tokens'],'request_timeout_seconds':REQUEST_TIMEOUT_SECONDS,'errors':c['errors'],'key_present':bool(c['key'])}
 def _arr(): return {'type':'array','items':{'type':'string'}}
 def _research_schema():
  claim={'type':'object','additionalProperties':False,'required':['id','text','evidence_type','period','status','evidence_urls','source_dates','limitations'],'properties':{'id':{'type':'string','minLength':1},'text':{'type':'string'},'evidence_type':{'type':'string','enum':['search_interest','rank_change_24h','sales','macro_context','mixed','unavailable']},'period':{'type':'string','enum':list(PERIODS)},'status':{'type':'string','enum':list(RESEARCH_STATUSES)},'evidence_urls':_arr(),'source_dates':_arr(),'limitations':_arr()}}
@@ -54,13 +57,13 @@ def _call(key,payload,transport=requests.post):
  try: result=json.loads(text)
  except json.JSONDecodeError: return {'ok':False,'error':'malformed_output_json','error_detail':'JSONDecodeError','response_metadata':meta,'model_output_text':text}
  return {'ok':True,'response_metadata':meta,'result':result,'model_output_text':text}
-def _payload(model,effort,prompt,name,schema): return {'model':model,'reasoning':{'effort':effort},'tools':[{'type':'web_search'}],'tool_choice':'required','include':['web_search_call.action.sources'],'max_output_tokens':6000,'input':prompt,'text':{'format':{'type':'json_schema','name':name,'strict':True,'schema':schema}}}
+def _payload(model,effort,prompt,name,schema,max_output_tokens): return {'model':model,'reasoning':{'effort':effort},'tools':[{'type':'web_search'}],'tool_choice':'required','include':['web_search_call.action.sources'],'max_output_tokens':max_output_tokens,'input':prompt,'text':{'format':{'type':'json_schema','name':name,'strict':True,'schema':schema}}}
 def _research_prompt(digest,evidence): return ('Research the explicitly configured US candidates in the evidence handoff, using hosted web search. You MUST call web_search and return exactly the supplied JSON schema. Return exactly one claim for each period "7", "30", and "365"; use status "unavailable" with a concrete limitation when history is absent. Candidate identity is separate from observed history: never say configured candidates or queries are absent when configured_candidates is nonempty; instead say their candidate-specific history, SKU mapping, or comparable observations are unavailable. Report grounded candidate-level findings only where the evidence supports them; never invent 7/30/365 rankings. Claim text must state metric semantics: search interest is not sales; 24-hour rank change is not longer-period growth; Census macro context is not SKU evidence. Never claim global fastest sellers. Every evidence URL must be returned by web search. For seasonality require two complete annual cycles or say unavailable. Legal status example: "unavailable". Evidence digest: '+digest+' Evidence handoff: '+json.dumps(evidence,sort_keys=True))
 def _validator_prompt(digest,report): return ('Independently web-verify the supplied safe report. You MUST call web_search and return exactly the supplied JSON schema. report_digest must equal '+digest+'. Review every claim ID once with accuracy/completeness/quality enums and reasons. Approve only if every dimension passes and citations are real tool sources. Deterministic failures cannot be overridden. Safe report: '+json.dumps(report,sort_keys=True))
 def research(base,evidence,transport=requests.post):
  c=config(base); digest=hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest()
  if not c['key'] or c['errors'] or not c['research_effort']: return {'status':'unconfigured','stage':'research','payload_digest':digest,'doctor':doctor(base)}
- out=_call(c['key'],_payload(RESEARCH_MODEL,c['research_effort'],_research_prompt(digest,evidence),'retail_research',_research_schema()),transport)
+ out=_call(c['key'],_payload(RESEARCH_MODEL,c['research_effort'],_research_prompt(digest,evidence),'retail_research',_research_schema(),c.get('research_max_output_tokens',32000)),transport)
  if out.get('ok'):
   errors=strict_research_errors(out['result'],set(out['response_metadata']['source_urls']),[x.get('candidate_id','') for x in evidence.get('configured_candidates',[]) if isinstance(x,dict)])
   if errors: out.update({'ok':False,'error':'schema_validation_failed','validation_errors':errors})
@@ -68,7 +71,7 @@ def research(base,evidence,transport=requests.post):
 def validate(base,report,transport=requests.post):
  c=config(base); digest=hashlib.sha256(json.dumps(report,sort_keys=True).encode()).hexdigest()
  if not c['key'] or c['errors']: return {'status':'unconfigured','stage':'validator','report_digest':digest,'doctor':doctor(base)}
- out=_call(c['key'],_payload(VALIDATOR_MODEL,'high',_validator_prompt(digest,report),'retail_validation',_validator_schema()),transport)
+ out=_call(c['key'],_payload(VALIDATOR_MODEL,'high',_validator_prompt(digest,report),'retail_validation',_validator_schema(),c.get('validator_max_output_tokens',32000)),transport)
  if out.get('ok'):
   errors=strict_validator_errors(out['result'],digest)
   if errors: out.update({'ok':False,'error':'schema_validation_failed','validation_errors':errors})

@@ -4,7 +4,8 @@ from .core import db, import_csv, import_google_trends, import_amazon_snapshot, 
 from .providers import doctor, collect_census
 from .validate import validate
 from .orchestrator import run as orchestrated_run, start_detached, job_status
-from .email_delivery import doctor as email_doctor, deliver, live_test_delivery
+from .email_delivery import doctor as email_doctor, deliver, live_test_output
+from .tools import build_email_output
 from .llm_agents import doctor as llm_doctor
 def root(p): return Path(p).resolve()
 def dump(obj, path):
@@ -48,6 +49,6 @@ def main():
  elif a.cmd=='email-dry-run':
   rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); result=json.loads((rd/'validation.json').read_text()); x=deliver(base,final['run_id'],final['orchestration']['released'] and 'approved' or 'incomplete','<html><body>Retail trends diagnostic</body></html>',markdown(final),json.dumps(result),True); print(json.dumps(x));
  elif a.cmd=='live-test-email':
-  rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); deterministic=json.loads((rd/'validation.json').read_text()); astra=final.get('llm_validation',{}); validation={'run_id':final['run_id'],'as_of':final['as_of'],'released':final.get('orchestration',{}).get('released',False),'deterministic_validation':{k:deterministic.get(k) for k in ('contract_version','ok','input_sha256','dimensions','error') if k in deterministic},'astra_validation':{k:astra.get(k) for k in ('status','stage','error','validation_errors','report_digest','response_metadata','result','reason') if k in astra}}; x=live_test_delivery(base,final['run_id'],final['as_of'],bool(final.get('orchestration',{}).get('released')),markdown(final),json.dumps(validation,indent=2),not a.send,astra.get('status','not_recorded')); print(json.dumps(x))
+  rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); deterministic=json.loads((rd/'validation.json').read_text()); dimensions={d:deterministic.get('dimensions',{}).get(d,{'status':'fail','reasons':['validator contract unavailable']}) for d in ('accuracy','completeness','quality')}; claims=[{'id':x.get('claim','deterministic'),'reasons':x.get('reasons',[])} for x in deterministic.get('report',{}).get('validation',{}).get('checks',[])]; output=build_email_output(markdown(final),bool(final.get('orchestration',{}).get('released')),dimensions,claims); x=live_test_output(base,final['run_id'],final['as_of'],output,not a.send,final.get('llm_validation',{}).get('status','not_recorded')); print(json.dumps(x))
  else: Path(base/a.out).parent.mkdir(parents=True,exist_ok=True); Path(base/a.out).write_text(markdown(json.loads(Path(a.report).read_text()))); print(base/a.out)
 if __name__=='__main__': main()
