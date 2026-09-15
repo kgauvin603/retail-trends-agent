@@ -15,4 +15,4 @@
 - Staged only source, sanitized configuration/examples, dependency files, tests, and documentation. `.env`, `.env.*` (except `.env.example`), virtual environments, caches, SQLite/live evidence, reports, credentials, keys, and runtime metadata are ignored.
 - Ran a local staged-content scan against the dotenv value(s) and common GitHub token/private-key patterns without printing values: **PASS**.
 - `./.venv/bin/pytest -q`: **8 passed**.
-- Publication retry authorized: the refreshed dotenv token was parsed locally and used only as an HTTPS Authorization header. Authenticated identity was verified, the target repository was confirmed absent before creation, and publication is proceeding with ephemeral authentication only. No token is persisted or displayed.
+- Publication complete: authenticated GitHub identity was verified, the previously absent private repository was created, and `main` was pushed with ephemeral askpass authentication only. The repository-local noreply identity was used because no local identity was configured. No token is persisted or displayed.
