@@ -43,7 +43,7 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   except json.JSONDecodeError: result={'ok':False,'error':'validator malformed output'}
   if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
  atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':False}; atomic(out/'final.json',final)
- llm_v={'status':'replay_no_network'} if replay else llm_validate(base,safe_for_llm(final)); final['llm_validation']=llm_v
+ llm_v={'status':'replay_no_network'} if replay else (llm_validate(base,safe_for_llm(final)) if llm_r.get('status')=='ok' else {'status':'skipped','reason':'research_failed'}); final['llm_validation']=llm_v
  astra=llm_v.get('result',{}); astra_ok=llm_v.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==llm_v.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
  final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
  status='approved' if final['orchestration']['released'] else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error'),'llm_validator_status':llm_v.get('status')});
