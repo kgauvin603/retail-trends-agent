@@ -27,6 +27,14 @@ def test_hidden_schema_mismatch_retains_safe_result_and_metadata(tmp_path,monkey
  assert out['status']=='failed' and out['error']=='schema_validation_failed'
  assert 'claims:require_exactly_one_each_of_7_30_365' in out['validation_errors']
  assert out['response_metadata']['response_id']=='resp_safe' and out['result']['claims'] and out['model_output_text']
+def test_configured_candidates_reach_prompt_and_absence_claim_is_rejected(tmp_path,monkeypatch):
+ configured(monkeypatch); seen=[]
+ evidence={'as_of':'2026-09-15','configured_candidates':[{'candidate_id':'wireless earbuds'},{'candidate_id':'air fryer'},{'candidate_id':'protein powder'}],'observed_history_coverage':[{'candidate_id':'wireless earbuds','history_available':False}]}
+ bad=payload(); bad['claims'][0]['text']='No candidate names were supplied.'
+ def post(*a,**k): seen.append(k['json']); return R(response(bad))
+ out=l.research(tmp_path,evidence,post)
+ assert out['status']=='failed' and 'claims[0]:candidate_absence_contradicts_handoff' in out['validation_errors']
+ prompt=seen[0]['input']; assert all(x in prompt for x in ('wireless earbuds','air fryer','protein powder')) and 'history_available' in prompt
 def test_unreturned_url_rejected_with_field_error():
  x=payload(('https://fake',)); assert 'claims[0].evidence_urls:not_returned_by_web_search' in l.strict_research_errors(x,set())
 def test_incomplete_response_rejected_preserving_metadata(tmp_path,monkeypatch):

@@ -55,14 +55,14 @@ def _call(key,payload,transport=requests.post):
  except json.JSONDecodeError: return {'ok':False,'error':'malformed_output_json','error_detail':'JSONDecodeError','response_metadata':meta,'model_output_text':text}
  return {'ok':True,'response_metadata':meta,'result':result,'model_output_text':text}
 def _payload(model,effort,prompt,name,schema): return {'model':model,'reasoning':{'effort':effort},'tools':[{'type':'web_search'}],'tool_choice':'required','include':['web_search_call.action.sources'],'max_output_tokens':6000,'input':prompt,'text':{'format':{'type':'json_schema','name':name,'strict':True,'schema':schema}}}
-def _research_prompt(digest): return ('Research US tracked retail candidates only. You MUST call web_search and return exactly the supplied JSON schema. Return exactly one claim for each period "7", "30", and "365"; use status "unavailable" with a concrete limitation when evidence is absent. Claim text must state metric semantics: search interest is not sales; 24-hour rank change is not longer-period growth; Census macro context is not SKU evidence. Never claim global fastest sellers. Every evidence URL must be returned by web search. For seasonality require two complete annual cycles or say unavailable. Legal status example: "unavailable". Evidence digest: '+digest)
+def _research_prompt(digest,evidence): return ('Research the explicitly configured US candidates in the evidence handoff, using hosted web search. You MUST call web_search and return exactly the supplied JSON schema. Return exactly one claim for each period "7", "30", and "365"; use status "unavailable" with a concrete limitation when history is absent. Candidate identity is separate from observed history: never say configured candidates or queries are absent when configured_candidates is nonempty; instead say their candidate-specific history, SKU mapping, or comparable observations are unavailable. Report grounded candidate-level findings only where the evidence supports them; never invent 7/30/365 rankings. Claim text must state metric semantics: search interest is not sales; 24-hour rank change is not longer-period growth; Census macro context is not SKU evidence. Never claim global fastest sellers. Every evidence URL must be returned by web search. For seasonality require two complete annual cycles or say unavailable. Legal status example: "unavailable". Evidence digest: '+digest+' Evidence handoff: '+json.dumps(evidence,sort_keys=True))
 def _validator_prompt(digest,report): return ('Independently web-verify the supplied safe report. You MUST call web_search and return exactly the supplied JSON schema. report_digest must equal '+digest+'. Review every claim ID once with accuracy/completeness/quality enums and reasons. Approve only if every dimension passes and citations are real tool sources. Deterministic failures cannot be overridden. Safe report: '+json.dumps(report,sort_keys=True))
 def research(base,evidence,transport=requests.post):
  c=config(base); digest=hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest()
  if not c['key'] or c['errors'] or not c['research_effort']: return {'status':'unconfigured','stage':'research','payload_digest':digest,'doctor':doctor(base)}
- out=_call(c['key'],_payload(RESEARCH_MODEL,c['research_effort'],_research_prompt(digest),'retail_research',_research_schema()),transport)
+ out=_call(c['key'],_payload(RESEARCH_MODEL,c['research_effort'],_research_prompt(digest,evidence),'retail_research',_research_schema()),transport)
  if out.get('ok'):
-  errors=strict_research_errors(out['result'],set(out['response_metadata']['source_urls']))
+  errors=strict_research_errors(out['result'],set(out['response_metadata']['source_urls']),[x.get('candidate_id','') for x in evidence.get('configured_candidates',[]) if isinstance(x,dict)])
   if errors: out.update({'ok':False,'error':'schema_validation_failed','validation_errors':errors})
  return {'status':'ok' if out.get('ok') else 'failed','stage':'research','payload_digest':digest,**out}
 def validate(base,report,transport=requests.post):
@@ -73,7 +73,7 @@ def validate(base,report,transport=requests.post):
   errors=strict_validator_errors(out['result'],digest)
   if errors: out.update({'ok':False,'error':'schema_validation_failed','validation_errors':errors})
  return {'status':'ok' if out.get('ok') else 'failed','stage':'validator','report_digest':digest,**out}
-def strict_research_errors(x,urls):
+def strict_research_errors(x,urls,configured_candidates=()):
  errors=[]; allowed={'id','text','evidence_type','period','status','evidence_urls','source_dates','limitations'}
  if not isinstance(x,dict): return ['root:not_object']
  if set(x)!={'claims','seasonality','limitations'}: errors.append('root:unknown_or_missing_fields')
@@ -89,13 +89,14 @@ def strict_research_errors(x,urls):
   for k in ('evidence_urls','source_dates','limitations'):
    if not isinstance(c[k],list) or not all(isinstance(i,str) for i in c[k]): errors.append(f'claims[{n}].{k}:must_be_string_array')
   if not set(c['evidence_urls'])<=urls: errors.append(f'claims[{n}].evidence_urls:not_returned_by_web_search')
+  if configured_candidates and any(token in c['text'].lower() for token in ('no candidate names', 'no named candidate', 'no candidate roster', 'no exact queries', 'no queries were supplied')): errors.append(f'claims[{n}]:candidate_absence_contradicts_handoff')
  s=x.get('seasonality'); allowed_s={'status','text','evidence_urls','limitations'}
  if not isinstance(s,dict) or set(s)!=allowed_s: errors.append('seasonality:unknown_or_missing_fields')
  elif s['status'] not in RESEARCH_STATUSES: errors.append('seasonality.status:invalid')
  elif not isinstance(s['evidence_urls'],list) or not set(s['evidence_urls'])<=urls: errors.append('seasonality.evidence_urls:not_returned_by_web_search')
  if not isinstance(x.get('limitations'),list) or not all(isinstance(i,str) for i in x.get('limitations',[])): errors.append('limitations:must_be_string_array')
  return errors
-def strict_research(x,urls): return not strict_research_errors(x,urls)
+def strict_research(x,urls,configured_candidates=()): return not strict_research_errors(x,urls,configured_candidates)
 def strict_validator_errors(x,digest):
  errors=[]
  if not isinstance(x,dict): return ['root:not_object']

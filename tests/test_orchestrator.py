@@ -47,6 +47,13 @@ def test_detached_runner_records_pid_log_and_uses_new_session(tmp_path,monkeypat
  assert x['pid']==4242 and x['status']=='running' and seen['kwargs']['start_new_session'] is True
  saved=orchestrator.job_status(tmp_path,x['job_id'])
  assert saved['pid']==4242 and saved['log_file'].startswith('runtime/jobs/') and 'job_runner' in ' '.join(seen['cmd'])
+def test_llm_handoff_has_candidates_windows_and_no_private_data():
+ report={'as_of':'2026-09-15','candidates':[],'source_status':{'google':{'status':'unconfigured','raw_file':'/private/evidence','raw_hash':'secret','reason':'missing'}},'macro_context':{'census':{'raw_file':'/private/workbook','retrieved_at':'secret'}}}
+ handoff=orchestrator.research_handoff(report,{'products':['wireless earbuds','air fryer','protein powder'],'geography':'US'})
+ assert [x['candidate_id'] for x in handoff['configured_candidates']]==['wireless earbuds','air fryer','protein powder']
+ assert handoff['comparison_windows']['7']['current']==['2026-09-08','2026-09-15']
+ assert all(not x['history_available'] for x in handoff['observed_history_coverage'])
+ text=json.dumps(handoff); assert '/private' not in text and 'secret' not in text and 'smtp' not in text.lower() and 'key' not in text.lower()
 def test_macro_tamper_fails_closed(tmp_path):
  import openpyxl, io
  from retail_trends_agent.validation_hook import macro_checks

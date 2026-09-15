@@ -3,7 +3,7 @@ import fcntl, json, os, subprocess, sys, uuid, hashlib
 import html
 from datetime import datetime, timezone
 from pathlib import Path
-from .core import db, research
+from .core import db, research, windows
 from .providers import doctor, collect_census, collect_google_rss, collect_google_historical, collect_amazon_movers
 from .email_delivery import deliver
 from .llm_agents import research as llm_research, validate as llm_validate
@@ -48,6 +48,17 @@ def safe_for_llm(value):
  if isinstance(value,dict): return {k:safe_for_llm(v) for k,v in value.items() if k not in ('raw_file','raw_hash','run_dir','retrieved_at')}
  if isinstance(value,list): return [safe_for_llm(x) for x in value]
  return value
+def research_handoff(report, cfg):
+ """Safe, explicit candidate and coverage contract for web research."""
+ names=list(cfg.get('products',[])); observed=report.get('candidates',[])
+ coverage=[]
+ for name in names:
+  matches=[x for x in observed if x.get('product')==name]
+  coverage.append({'candidate_id':name,'display_name':name,'identity_type':'configured_search_query_not_sku','history_available':bool(matches),'observed_sources':sorted({x.get('source') for x in matches if x.get('source')}),'period_statuses':[{k:v.get('status') for k,v in x.get('periods',{}).items()} for x in matches]})
+ source={}
+ for key,val in report.get('source_status',{}).items():
+  if isinstance(val,dict): source[key]={k:val.get(k) for k in ('status','reason','url','geography','required_access') if k in val}
+ return {'as_of':report['as_of'],'geography':cfg.get('geography','US'),'comparison_windows':{str(n):{'current':[str(a),str(b)],'prior':[str(c),str(e)]} for n,(a,b,c,e) in windows(report['as_of']).items()},'configured_candidates':[{'candidate_id':x,'display_name':x,'identity_type':'configured_search_query_not_sku'} for x in names],'observed_history_coverage':coverage,'provider_status':source,'macro_context':safe_for_llm(report.get('macro_context',{}))}
 def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
  from .cli import markdown
  base=Path(base); runtime=base/'runtime'; runtime.mkdir(exist_ok=True); lock=runtime/'weekly.lock'; fd=open(lock,'w')
@@ -59,7 +70,8 @@ def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
   prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)[-1]; source=json.loads(prior.read_text())['source_status']
  else: source={'census':collect_census(base/'data'/'live',con),'google_trends_historical':collect_google_historical(base/'data'/'live',con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
  report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); report['macro_context']={'census':{'status':source['census'].get('status'),'observations':source['census'].get('observations_inserted',0),'latest_period':source['census'].get('latest_period'),'samples':source['census'].get('sample_cells',[]),'source_url':source['census'].get('url'),'retrieved_at':source['census'].get('retrieved_at'),'label':'US monthly category macro context; not product ranking evidence'}}; atomic(out/'research.json',report)
- llm_r={'status':'replay_no_network'} if replay else llm_research(base,safe_for_llm({'as_of':report['as_of'],'source_status':source,'macro_context':report['macro_context']})); report['llm_research']=llm_r; atomic(out/'research.json',report)
+ handoff=research_handoff(report,cfg)
+ llm_r={'status':'replay_no_network'} if replay else llm_research(base,handoff); report['llm_handoff']=handoff; report['llm_research']=llm_r; atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
  except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}
