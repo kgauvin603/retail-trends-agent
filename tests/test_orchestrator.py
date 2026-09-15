@@ -1,0 +1,33 @@
+import json
+import subprocess
+from pathlib import Path
+from retail_trends_agent.core import db, import_google_trends, research
+from retail_trends_agent.validation_hook import review
+from retail_trends_agent import orchestrator
+
+def test_hook_rejects_no_data(tmp_path):
+ result=review({'as_of':'2025-01-15','candidates':[],'limitations':['x']},db(tmp_path/'x.db'))
+ assert not result['ok'] and result['dimensions']['completeness']['status']=='fail'
+def test_period_approval_and_tamper(tmp_path):
+ p=tmp_path/'x.csv'; p.write_text('Day,x: (United States)\n'+'\n'.join('2025-01-%02d,%d'%(i,20 if i>7 else 10) for i in range(1,15)))
+ con=db(tmp_path/'x.db'); import_google_trends(con,p); report=research(con,'2025-01-15',1); report['configuration']={'top_n':1}
+ result=review(report,con); assert result['report']['validation']['checks'][0]['status']=='pass'
+ report['candidates'][0]['periods']['7']['growth']=999
+ assert not review(report,con)['ok']
+def test_run_no_data_preserves_last_good_and_hook(tmp_path,monkeypatch):
+ (tmp_path/'data').mkdir(); (tmp_path/'runtime').mkdir(); (tmp_path/'runtime'/'last-good.json').write_text('{"old":true}')
+ monkeypatch.setattr(orchestrator,'collect_census',lambda *a,**k:{'status':'unavailable','reason':'test'})
+ out=orchestrator.run(tmp_path,'2025-01-15',1)
+ assert out['status']=='incomplete' and json.loads((tmp_path/'runtime'/'last-good.json').read_text())=={'old':True}
+def test_overlap(tmp_path):
+ (tmp_path/'data').mkdir(); (tmp_path/'runtime').mkdir(); lock=open(tmp_path/'runtime'/'weekly.lock','w'); import fcntl; fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ assert orchestrator.run(tmp_path)['status']=='overlap'
+def test_crash_timeout_and_malformed_fail_closed(tmp_path,monkeypatch):
+ (tmp_path/'data').mkdir(); monkeypatch.setattr(orchestrator,'collect_census',lambda *a,**k:{'status':'unavailable'})
+ monkeypatch.setattr(orchestrator.subprocess,'run',lambda *a,**k: (_ for _ in ()).throw(subprocess.TimeoutExpired('x',1)))
+ assert orchestrator.run(tmp_path)['status']=='incomplete'
+ monkeypatch.setattr(orchestrator.subprocess,'run',lambda *a,**k:type('P',(),{'stdout':'not json','returncode':0})())
+ assert orchestrator.run(tmp_path)['status']=='incomplete'
+def test_dst_template():
+ text=Path('schedule/retail-trends-weekly.timer').read_text()
+ assert 'Mon *-*-* 12:00:00 America/New_York' in text and 'Persistent=true' in text

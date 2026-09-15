@@ -16,3 +16,10 @@
 - Ran a local staged-content scan against the dotenv value(s) and common GitHub token/private-key patterns without printing values: **PASS**.
 - `./.venv/bin/pytest -q`: **8 passed**.
 - Publication complete: authenticated GitHub identity was verified, the previously absent private repository was created, and `main` was pushed with ephemeral askpass authentication only. The repository-local noreply identity was used because no local identity was configured. No token is persisted or displayed.
+
+## Weekly runner — 2026-09-15 UTC
+
+- Added `retail-trends run`, an atomic, lock-protected orchestration stage with separate validator subprocess contract, per-run JSON/Markdown/log status under ignored `runtime/runs/`, and last-good preservation.
+- Dry run in isolated `/tmp/retail-weekly-demo`: exit **2**, explicitly `incomplete`, with research/validation/final/status artifacts. This is correct because configured Census access has no key and no eligible live evidence was present.
+- Schedule template: `schedule/retail-trends-weekly.timer` uses `OnCalendar=Mon *-*-* 12:00:00 America/New_York` and `Persistent=true`; next intended trigger is Monday 2026-09-21 12:00 EDT.
+- Activation blocked without host changes: `systemctl --user` cannot connect to the user bus (`Operation not permitted`) and `crontab` denies user `opc` through PAM. No linger, privilege, timezone, cron, systemd, network, hook, or permission changes were made.

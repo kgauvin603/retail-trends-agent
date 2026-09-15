@@ -1,0 +1,30 @@
+"""Locked weekly orchestration. A report is released only after separate hook approval."""
+import fcntl, json, os, subprocess, sys, uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from .core import db, research
+from .providers import doctor, collect_census
+
+def atomic(path,obj):
+ path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,indent=2)+'\n'); os.replace(tmp,path)
+def run(base, as_of=None, timeout=60):
+ from .cli import markdown
+ base=Path(base); runtime=base/'runtime'; runtime.mkdir(exist_ok=True); lock=runtime/'weekly.lock'; fd=open(lock,'w')
+ try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+ except BlockingIOError: return {'status':'overlap','exit_code':3,'reason':'another run holds lock'}
+ runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]; out=runtime/'runs'/runid; out.mkdir(parents=True); con=db(base/'data'/'retail.sqlite')
+ source={'census':collect_census(base/'data'/'live',con)}
+ report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); atomic(out/'research.json',report)
+ cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
+ try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
+ except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}
+ else:
+  try: result=json.loads(proc.stdout)
+  except json.JSONDecodeError: result={'ok':False,'error':'validator malformed output'}
+  if proc.returncode or not isinstance(result,dict) or result.get('contract_version')!=1: result={'ok':False,'error':'validator crash or malformed contract'}
+ atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':bool(result.get('ok'))}; atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
+ status='approved' if result.get('ok') else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error')});
+ if status=='approved':
+  atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))
+ fd.close()
+ return {'status':status,'exit_code':0 if status=='approved' else 2,'run_dir':str(out)}

@@ -35,3 +35,19 @@ Google Trends is a normalized indexed search-interest export, not sales; separat
 Only complete adjacent periods are computed (7 vs prior 7, 30 vs prior 30, 365 vs prior 365); zero baselines and missing daily history are explicitly unavailable. Seasonality requires at least 700 daily observations across two annual cycles and confirms the same calendar-month uplift in both years. Rankings are restricted to compatible source/metric/unit groups. The validator independently recomputes every claim, checks source identity, raw-file SHA-256, URLs, age and date windows, independently reorders top-N, and gates each product/period separately; failed evidence cannot enter `verified_rankings`. Optional LLM review is intentionally not implemented: deterministic failures must never be overridden.
 
 Official references: [Census API](https://api.census.gov/data/timeseries/eits/mrtsadv.html), [Census current release schedule](https://www.census.gov/retail/release_schedule.html), [Google Trends](https://trends.google.com/trends/), [Amazon Movers & Shakers](https://www.amazon.com/gp/movers-and-shakers), [Similarweb developer docs](https://developers.similarweb.com/).
+
+## Weekly orchestration
+
+`retail-trends run` locks against overlap, collects only configured/accessible sources, writes atomic per-run files under ignored `runtime/runs/`, then invokes `retail_trends_agent.validation_hook` as a separate JSON subprocess with a 60-second bounded timeout. The hook checks deterministic accuracy (math, windows, hashes, provenance and semantics), completeness (periods, seasonality, dates, coverage and limitations), and rule-based presentation quality. It fails closed on a crash, timeout, malformed contract, no data, or failed mandatory check. A period may pass independently; incomplete 30/365 history never invalidates a supported 7-day result. `runtime/last-good.*` changes only for approved runs.
+
+The supplied user-systemd template runs Mondays at **12:00 America/New_York**, DST-aware, and has `Persistent=true` (one catch-up run after a missed timer opportunity). Install only if a user manager is available:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp schedule/retail-trends-weekly.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now retail-trends-weekly.timer
+systemctl --user list-timers retail-trends-weekly.timer
+```
+
+Inspect/run/disable: `systemctl --user status retail-trends-weekly.timer`, `systemctl --user start retail-trends-weekly.service`, and `systemctl --user disable --now retail-trends-weekly.timer`. The service references this project’s `.venv` and working directory; it stores no GitHub token and opens no ports.

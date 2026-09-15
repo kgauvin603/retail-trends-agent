@@ -1,0 +1,10 @@
+[Unit]
+Description=Retail trends Mondays noon America/New_York
+
+[Timer]
+OnCalendar=Mon *-*-* 12:00:00 America/New_York
+Persistent=true
+Unit=retail-trends-weekly.service
+
+[Install]
+WantedBy=timers.target

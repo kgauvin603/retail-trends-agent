@@ -1,0 +1,8 @@
+[Unit]
+Description=Retail trends weekly evidence run
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/opc/Projects/retail-trends-agent
+ExecStart=/home/opc/Projects/retail-trends-agent/.venv/bin/retail-trends run
+NoNewPrivileges=yes
