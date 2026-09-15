@@ -38,3 +38,9 @@ def test_dst_template():
  assert 'Mon *-*-* 12:00:00 America/New_York' in text and 'Persistent=true' in text
  cron=Path('schedule/retail-trends-weekly.crontab').read_text()
  assert 'CRON_TZ=America/New_York' in cron and '0 12 * * 1 cd /home/opc/Projects/retail-trends-agent &&' in cron and '--project /home/opc/Projects/retail-trends-agent run' in cron
+def test_macro_tamper_fails_closed(tmp_path):
+ import openpyxl, io
+ from retail_trends_agent.validation_hook import macro_checks
+ p=tmp_path/'x.xlsx'; w=openpyxl.Workbook(); w.active.title='2026'; w.active['H7']=123; w.save(p)
+ r={'macro_context':{'census':{'samples':[{'sheet':'2026','cell':'H7','period':'2026-06-01','value':999,'adjustment':'not_adjusted'}]}},'source_status':{'census':{'raw_file':str(p),'scope':'million USD'}}}
+ assert 'macro source cell/value/period mismatch' in macro_checks(r)

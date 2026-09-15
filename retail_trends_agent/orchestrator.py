@@ -18,14 +18,17 @@ def valid_contract(result, runid, report_path):
   part=dims.get(name)
   if not isinstance(part,dict) or part.get('status') not in ('pass','warn','fail') or not isinstance(part.get('reasons'),list) or not all(isinstance(x,str) for x in part['reasons']): return False
  return True
-def run(base, as_of=None, timeout=60, email_dry_run=False):
+def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
  from .cli import markdown
  base=Path(base); runtime=base/'runtime'; runtime.mkdir(exist_ok=True); lock=runtime/'weekly.lock'; fd=open(lock,'w')
  try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except BlockingIOError: return {'status':'overlap','exit_code':3,'reason':'another run holds lock'}
  runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]; out=runtime/'runs'/runid; out.mkdir(parents=True); con=db(base/'data'/'retail.sqlite')
- cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else {'products':[],'geography':'US'}; source={'census':collect_census(base/'data'/'live',con),'google_trends_historical':collect_google_historical(base/'data'/'live',con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
- report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); report['macro_context']={'census':{'status':source['census'].get('status'),'observations':source['census'].get('observations_inserted',0),'latest_period':source['census'].get('latest_period'),'samples':source['census'].get('sample_cells',[]),'label':'US monthly category macro context; not product ranking evidence'}}; atomic(out/'research.json',report)
+ cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else {'products':[],'geography':'US'}
+ if replay:
+  prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)[-1]; source=json.loads(prior.read_text())['source_status']
+ else: source={'census':collect_census(base/'data'/'live',con),'google_trends_historical':collect_google_historical(base/'data'/'live',con,cfg['products'],cfg.get('geography','US')),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
+ report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); report['macro_context']={'census':{'status':source['census'].get('status'),'observations':source['census'].get('observations_inserted',0),'latest_period':source['census'].get('latest_period'),'samples':source['census'].get('sample_cells',[]),'source_url':source['census'].get('url'),'retrieved_at':source['census'].get('retrieved_at'),'label':'US monthly category macro context; not product ranking evidence'}}; atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
  except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}

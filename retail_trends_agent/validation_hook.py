@@ -3,6 +3,20 @@ import argparse, json, sys, hashlib
 from pathlib import Path
 from .core import db
 from .validate import validate
+import io
+def macro_checks(report):
+ m=report.get('macro_context',{}).get('census',{}); samples=m.get('samples',[]); reasons=[]
+ if not samples: return ['missing Census macro samples']
+ source=report.get('source_status',{}).get('census',{}); raw=source.get('raw_file')
+ try:
+  import openpyxl
+  book=openpyxl.load_workbook(io.BytesIO(Path(raw).read_bytes()),read_only=True,data_only=True)
+  for s in samples:
+   if s.get('period','')[:4] != s.get('sheet') or book[s['sheet']][s['cell']].value != s['value']: reasons.append('macro source cell/value/period mismatch')
+   if s.get('adjustment') not in ('not_adjusted','seasonally_adjusted'): reasons.append('macro adjustment missing')
+  if 'million' not in source.get('scope','').lower(): reasons.append('macro unit missing')
+ except Exception: reasons.append('macro cached workbook unavailable')
+ return reasons
 
 def review(report, con):
     checked=validate(con, report)
@@ -19,7 +33,7 @@ def review(report, con):
     rendered=json.dumps(checked).lower()
     if any(x in rendered for x in forbidden): reasons.append('unsupported global/sales claim')
     dimensions={
-      'accuracy': {'status':'pass' if not any(x['status']=='fail' for x in checks) else 'fail','reasons':[r for x in checks for r in x['reasons'] if x['status']=='fail']},
+      'accuracy': {'status':'pass' if not any(x['status']=='fail' for x in checks) and not macro_checks(checked) else 'fail','reasons':[r for x in checks for r in x['reasons'] if x['status']=='fail']+macro_checks(checked)},
       'completeness': {'status':'pass' if not reasons else 'fail','reasons':reasons},
       'quality': {'status':'pass' if not any('unsupported' in r for r in reasons) else 'fail','reasons':[r for r in reasons if 'unsupported' in r]}
     }
