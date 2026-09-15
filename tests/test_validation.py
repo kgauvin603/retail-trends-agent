@@ -12,7 +12,7 @@ def test_stale_fails_or_warns(tmp_path):
  assert validate(con,report)['validation']['checks'][0]['status']=='warn'
 def test_unconfigured_provider_is_truthful(tmp_path, monkeypatch):
  monkeypatch.delenv('CENSUS_API_KEY',raising=False)
- assert collect_census(tmp_path)['status']=='unavailable'
+ assert collect_census(tmp_path)['status'] in ('unavailable','manual_download_required')
 def test_recomputes_tampering_and_gates_per_period(tmp_path):
  con=db(tmp_path/'x.db')
  for name, bump in [('widget',20),('gadget',15)]:

@@ -36,3 +36,5 @@ def test_arbitrary_json_contract_fails(tmp_path,monkeypatch):
 def test_dst_template():
  text=Path('schedule/retail-trends-weekly.timer').read_text()
  assert 'Mon *-*-* 12:00:00 America/New_York' in text and 'Persistent=true' in text
+ cron=Path('schedule/retail-trends-weekly.crontab').read_text()
+ assert 'CRON_TZ=America/New_York' in cron and '0 12 * * 1 cd /home/opc/Projects/retail-trends-agent &&' in cron and '--project /home/opc/Projects/retail-trends-agent run' in cron

@@ -1,0 +1,5 @@
+# Install with: crontab schedule/retail-trends-weekly.crontab
+# Cronie evaluates this entry in America/New_York, including DST transitions.
+# Cron skips missed runs; it does not provide systemd Persistent catch-up.
+CRON_TZ=America/New_York
+0 12 * * 1 cd /home/opc/Projects/retail-trends-agent && /home/opc/Projects/retail-trends-agent/.venv/bin/retail-trends --project /home/opc/Projects/retail-trends-agent run >> /home/opc/Projects/retail-trends-agent/runtime/cron.log 2>&1
