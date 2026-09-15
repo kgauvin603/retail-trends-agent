@@ -17,6 +17,8 @@ def markdown(r):
  s+=['','## Limits']+['- '+x for x in r['limitations']]+['','## Validation']
  m=r.get('macro_context',{}).get('census',{})
  if m: s+=['','## Census macro context (not product ranking evidence)',f"Latest period: {m.get('latest_period','unavailable')}; units: USD millions; coverage: monthly macro categories only.",f"Source: {m.get('source_url','unavailable')}; retrieved: {m.get('retrieved_at','unavailable')}"]+[f"- {x['category']} — {x['value']} USD millions ({x['adjustment']}; {x['period']}; {x['sheet']}!{x['cell']})" for x in m.get('samples',[])]+['- Preliminary/suppressed markers are retained from the official workbook; this is not September sales unless the period says September.']
+ lr=r.get('llm_research',{}).get('result',{})
+ if lr: s+=['','## Web-research narrative (model-synthesized; deterministic checks still govern release)']+[f"- {str(x.get('period'))}d: {str(x.get('text','')).replace('<','&lt;').replace('>','&gt;')} — {', '.join(x.get('evidence_urls',[])) or 'unavailable'}; limits: {', '.join(x.get('limitations',[]))}" for x in lr.get('claims',[])]+[f"- Seasonality: {str(lr.get('seasonality',{}).get('text','unavailable'))}"]
  s += [f"- {x['status'].upper()} — {x['claim']}: {', '.join(x['reasons']) or 'approved'}" for x in r.get('validation',{}).get('checks',[])]
  return '\n'.join(s)+'\n'
 def main():
