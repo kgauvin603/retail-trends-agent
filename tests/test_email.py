@@ -1,5 +1,7 @@
 from retail_trends_agent.email_delivery import doctor,deliver,RECIPIENTS
-def test_smtp_missing_is_sanitized(tmp_path):
+def test_smtp_missing_is_sanitized(tmp_path,monkeypatch):
+ from retail_trends_agent import email_delivery as e
+ monkeypatch.setattr(e,'dotenv',lambda path:{})
  assert doctor(tmp_path)['configured'] is False
  out=deliver(tmp_path,'run1','incomplete','<b>x</b>','report', '{}',True)
  assert out['status']=='unconfigured' and len(RECIPIENTS)==2

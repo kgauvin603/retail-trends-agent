@@ -31,3 +31,9 @@
 - Google Trending Now RSS collected real public discovery signals with raw hash; they remain explicitly excluded from retail/sales rankings. Amazon returned an access-control response and was recorded blocked without bypass. Google Trends historical API is early-access only and no access configuration is present.
 - Census now downloads the official MRTS sales XLS fallback and stores parsed macro category-context cells when no API key exists; it is never product/SKU evidence.
 - SMTP doctor found no configured relay fields. Delivery is not attempted; dry runs create only a local `.eml` attachment bundle.
+
+## SMTP verification — 2026-09-15 UTC
+
+- Existing authenticated SMTP relay configuration is now complete. A live STARTTLS run authenticated and received SMTP acceptance for both authorized recipients; acceptance is not inbox-delivery confirmation.
+- The sent message was explicitly **INCOMPLETE** because live evidence did not establish verified product trend periods. Its `.eml` attachment bundle passed checks for credentials, raw paths, and raw evidence/log content.
+- Minimal cron-like environment (`HOME=/home/opc`, no inherited GitHub token) reports SMTP configured; the existing Monday noon CRON_TZ job will run the same validation-before-delivery path.

@@ -36,7 +36,8 @@ def run(base, as_of=None, timeout=60):
  atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':bool(result.get('ok'))}; atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
  status='approved' if result.get('ok') else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error')});
  body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
- delivery=deliver(base,runid,status,body,markdown(final),json.dumps(result,indent=2),dry_run=False); atomic(out/'delivery.json',delivery)
+ safe_validation={'contract_version':result.get('contract_version'),'ok':result.get('ok'),'dimensions':result.get('dimensions',{}),'status':status}
+ delivery=deliver(base,runid,status,body,markdown(final),json.dumps(safe_validation,indent=2),dry_run=False); atomic(out/'delivery.json',delivery)
  if status=='approved':
   atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))
  fd.close()
