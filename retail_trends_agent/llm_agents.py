@@ -1,55 +1,117 @@
-"""Bounded OpenAI Responses web-research and independent validation; no fallback models."""
-import hashlib, json, os, requests
+"""Bounded Responses API web research; safe response metadata survives rejection."""
+import hashlib, json, requests
 from pathlib import Path
 from .email_delivery import dotenv
-BASE='https://api.openai.com/v1/responses'
+
+BASE='https://api.openai.com/v1/responses'; REQUEST_TIMEOUT_SECONDS=300
 RESEARCH_MODEL='gpt-5.6-sol'; VALIDATOR_MODEL='gpt-6-astra'
+PERIODS=('7','30','365'); RESEARCH_STATUSES=('pass','warn','fail','unavailable'); VALIDATION_STATUSES=('pass','warn','fail')
+
 def config(base):
  base=Path(base).resolve(); d=dotenv(base/'.env')
  if base==Path('/home/opc/Projects/retail-trends-agent'): d={**dotenv('/home/opc/Projects/.env'),**d}
  effort=d.get('LLM_RESEARCH_EFFORT',''); errors=[]
  if effort=='ultra': errors.append('ultra is unsupported for gpt-5.6-sol; choose none/low/medium/high/xhigh/max')
  if effort and effort not in ('none','low','medium','high','xhigh','max'): errors.append('unsupported researcher effort')
+ if d.get('LLM_VALIDATOR_EFFORT','high')!='high': errors.append('validator effort must be high')
  return {'key':d.get('OPENAI_API_KEY',''),'research_effort':effort,'validator_effort':d.get('LLM_VALIDATOR_EFFORT','high'),'errors':errors}
 def doctor(base):
- c=config(base); return {'configured':bool(c['key']) and not c['errors'] and bool(c['research_effort']),'research_model':RESEARCH_MODEL,'research_effort':c['research_effort'],'validator_model':VALIDATOR_MODEL,'validator_effort':c['validator_effort'],'errors':c['errors'],'key_present':bool(c['key'])}
+ c=config(base); return {'configured':bool(c['key']) and not c['errors'] and bool(c['research_effort']),'research_model':RESEARCH_MODEL,'research_effort':c['research_effort'],'validator_model':VALIDATOR_MODEL,'validator_effort':c['validator_effort'],'request_timeout_seconds':REQUEST_TIMEOUT_SECONDS,'errors':c['errors'],'key_present':bool(c['key'])}
+def _arr(): return {'type':'array','items':{'type':'string'}}
+def _research_schema():
+ claim={'type':'object','additionalProperties':False,'required':['id','text','evidence_type','period','status','evidence_urls','source_dates','limitations'],'properties':{'id':{'type':'string','minLength':1},'text':{'type':'string'},'evidence_type':{'type':'string','enum':['search_interest','rank_change_24h','sales','macro_context','mixed','unavailable']},'period':{'type':'string','enum':list(PERIODS)},'status':{'type':'string','enum':list(RESEARCH_STATUSES)},'evidence_urls':_arr(),'source_dates':_arr(),'limitations':_arr()}}
+ season={'type':'object','additionalProperties':False,'required':['status','text','evidence_urls','limitations'],'properties':{'status':{'type':'string','enum':list(RESEARCH_STATUSES)},'text':{'type':'string'},'evidence_urls':_arr(),'limitations':_arr()}}
+ return {'type':'object','additionalProperties':False,'required':['claims','seasonality','limitations'],'properties':{'claims':{'type':'array','minItems':3,'maxItems':3,'items':claim},'seasonality':season,'limitations':_arr()}}
+def _validator_schema():
+ dim={'type':'object','additionalProperties':False,'required':['status','reasons'],'properties':{'status':{'type':'string','enum':list(VALIDATION_STATUSES)},'reasons':_arr()}}
+ claim={'type':'object','additionalProperties':False,'required':['id','accuracy','completeness','quality','reasons','evidence_urls'],'properties':{'id':{'type':'string','minLength':1},'accuracy':{'type':'string','enum':list(VALIDATION_STATUSES)},'completeness':{'type':'string','enum':list(VALIDATION_STATUSES)},'quality':{'type':'string','enum':list(VALIDATION_STATUSES)},'reasons':_arr(),'evidence_urls':_arr()}}
+ return {'type':'object','additionalProperties':False,'required':['approved','report_digest','claims','accuracy','completeness','quality'],'properties':{'approved':{'type':'boolean'},'report_digest':{'type':'string'},'claims':{'type':'array','items':claim},'accuracy':dim,'completeness':dim,'quality':dim}}
+def _urls(output):
+ urls=set(); complete=False
+ for item in output if isinstance(output,list) else []:
+  if not isinstance(item,dict): continue
+  if item.get('type')=='web_search_call' and item.get('status')=='completed': complete=True
+  for content in item.get('content',[]) if isinstance(item.get('content'),list) else []:
+   for annotation in content.get('annotations',[]) if isinstance(content,dict) and isinstance(content.get('annotations'),list) else []:
+    if isinstance(annotation,dict) and isinstance(annotation.get('url'),str): urls.add(annotation['url'])
+  action=item.get('action')
+  for source in action.get('sources',[]) if isinstance(action,dict) and isinstance(action.get('sources'),list) else []:
+   if isinstance(source,dict) and isinstance(source.get('url'),str): urls.add(source['url'])
+ return sorted(urls),complete
 def _call(key,payload,transport=requests.post):
- try:
-  r=transport(BASE,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},json=payload,timeout=45)
-  if r.status_code!=200:return {'ok':False,'error':'http_'+str(r.status_code)}
-  x=r.json(); output=x.get('output',[]); text=''.join(y.get('text','') for o in output for y in o.get('content',[]) if y.get('type')=='output_text'); web=any(o.get('type')=='web_search_call' for o in output); urls={a.get('url') for o in output for y in o.get('content',[]) for a in y.get('annotations',[]) if isinstance(a,dict) and a.get('url')}
-  if not text or not web:return {'ok':False,'error':'missing_output_or_web_search'}
-  result=json.loads(text)
-  return {'ok':True,'response_id':x.get('id'),'model':x.get('model'),'usage':x.get('usage',{}),'source_urls':sorted(urls),'result':result}
- except (requests.RequestException,json.JSONDecodeError): return {'ok':False,'error':'transport_or_malformed'}
-def research(base, evidence, transport=requests.post):
- c=config(base)
- if not c['key'] or c['errors'] or not c['research_effort']: return {'status':'unconfigured','doctor':doctor(base)}
- prompt='Research tracked US retail candidates only. Return JSON claims with product, period (7/30/365), pass/warn/fail, metric, evidence_urls, source_dates and limitations; also seasonality and limitations. Cite public sources; distinguish search interest/rank/sales/macro and never claim global fastest sellers. Evidence digest: '+hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest()
- p={'model':RESEARCH_MODEL,'reasoning':{'effort':c['research_effort']},'tools':[{'type':'web_search'}],'tool_choice':'auto','max_output_tokens':3000,'input':prompt}
- out=_call(c['key'],p,transport)
- if out.get('ok') and not strict_research(out['result'],set(out['source_urls'])): out={'ok':False,'error':'research_schema_or_citations'}
- return {'status':'ok' if out['ok'] else 'failed','stage':'research','payload_digest':hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest(),**out}
-def validate(base, safe_report, transport=requests.post):
- c=config(base)
- if not c['key'] or c['errors']: return {'status':'unconfigured','doctor':doctor(base)}
- digest=hashlib.sha256(json.dumps(safe_report,sort_keys=True).encode()).hexdigest()
- prompt='Independently web-verify this full safe report '+json.dumps(safe_report,sort_keys=True)+'. Return JSON approved boolean, matching report_digest, per-claim period/pass-warn-fail/reasons/evidence_urls, and accuracy/completeness/quality statuses/reasons. Fresh citations and web search required; deterministic failures cannot be overridden.'
- p={'model':VALIDATOR_MODEL,'reasoning':{'effort':'high'},'tools':[{'type':'web_search'}],'tool_choice':'auto','max_output_tokens':3000,'input':prompt}
- out=_call(c['key'],p,transport)
- if out.get('ok') and not strict_validator(out['result'],digest): out={'ok':False,'error':'validator_schema_or_digest'}
- return {'status':'ok' if out['ok'] else 'failed','stage':'validator','report_digest':digest,**out}
-def strict_research(x,urls):
- if set(x)!={'claims','seasonality','limitations'} or not isinstance(x['claims'],list) or not isinstance(x['limitations'],list): return False
- periods={str(c.get('period')) for c in x['claims']}; ids=[c.get('id') for c in x['claims']]
- if periods!={'7','30','365'} or len(ids)!=len(set(ids)) or not all(ids): return False
- allowed={'id','text','evidence_type','period','status','evidence_urls','source_dates','limitations'}
- for c in x['claims']:
-  if set(c)!=allowed or c['status'] not in ('pass','warn','fail','unavailable') or not isinstance(c['evidence_urls'],list) or not set(c['evidence_urls'])<=urls: return False
- return isinstance(x['seasonality'],dict) and set(x['seasonality'])=={'status','text','evidence_urls','limitations'} and x['seasonality']['status'] in ('pass','warn','fail','unavailable') and set(x['seasonality']['evidence_urls'])<=urls
-def strict_validator(x,digest):
- if set(x)!={'approved','report_digest','claims','accuracy','completeness','quality'} or x['report_digest']!=digest or not isinstance(x['approved'],bool): return False
+ try: r=transport(BASE,headers={'Authorization':'Bearer '+key,'Content-Type':'application/json'},json=payload,timeout=REQUEST_TIMEOUT_SECONDS)
+ except requests.RequestException as exc: return {'ok':False,'error':'transport_error','error_detail':type(exc).__name__,'requested_model':payload['model']}
+ if r.status_code!=200: return {'ok':False,'error':'http_error','http_status':r.status_code,'requested_model':payload['model']}
+ try: x=r.json()
+ except (ValueError,json.JSONDecodeError): return {'ok':False,'error':'malformed_response_json','requested_model':payload['model']}
+ output=x.get('output',[]); urls,web_complete=_urls(output)
+ meta={'requested_model':payload['model'],'response_id':x.get('id'),'returned_model':x.get('model'),'response_status':x.get('status'),'usage':x.get('usage',{}),'source_urls':urls,'web_search_completed':web_complete}
+ if x.get('status') not in (None,'completed'): return {'ok':False,'error':'response_not_completed','response_metadata':meta,'response_error_code':(x.get('error') or {}).get('code') if isinstance(x.get('error'),dict) else None,'incomplete_reason':(x.get('incomplete_details') or {}).get('reason') if isinstance(x.get('incomplete_details'),dict) else None}
+ if x.get('error'): return {'ok':False,'error':'response_error','response_metadata':meta,'response_error_code':x['error'].get('code') if isinstance(x['error'],dict) else None}
+ texts=[c.get('text','') for o in output if isinstance(o,dict) for c in (o.get('content') or []) if isinstance(c,dict) and c.get('type')=='output_text']; text=''.join(texts)
+ if not web_complete: return {'ok':False,'error':'web_search_not_completed','response_metadata':meta,'model_output_text':text}
+ if not text: return {'ok':False,'error':'missing_output_text','response_metadata':meta}
+ try: result=json.loads(text)
+ except json.JSONDecodeError: return {'ok':False,'error':'malformed_output_json','error_detail':'JSONDecodeError','response_metadata':meta,'model_output_text':text}
+ return {'ok':True,'response_metadata':meta,'result':result,'model_output_text':text}
+def _payload(model,effort,prompt,name,schema): return {'model':model,'reasoning':{'effort':effort},'tools':[{'type':'web_search'}],'tool_choice':'required','include':['web_search_call.action.sources'],'max_output_tokens':6000,'input':prompt,'text':{'format':{'type':'json_schema','name':name,'strict':True,'schema':schema}}}
+def _research_prompt(digest): return ('Research US tracked retail candidates only. You MUST call web_search and return exactly the supplied JSON schema. Return exactly one claim for each period "7", "30", and "365"; use status "unavailable" with a concrete limitation when evidence is absent. Claim text must state metric semantics: search interest is not sales; 24-hour rank change is not longer-period growth; Census macro context is not SKU evidence. Never claim global fastest sellers. Every evidence URL must be returned by web search. For seasonality require two complete annual cycles or say unavailable. Legal status example: "unavailable". Evidence digest: '+digest)
+def _validator_prompt(digest,report): return ('Independently web-verify the supplied safe report. You MUST call web_search and return exactly the supplied JSON schema. report_digest must equal '+digest+'. Review every claim ID once with accuracy/completeness/quality enums and reasons. Approve only if every dimension passes and citations are real tool sources. Deterministic failures cannot be overridden. Safe report: '+json.dumps(report,sort_keys=True))
+def research(base,evidence,transport=requests.post):
+ c=config(base); digest=hashlib.sha256(json.dumps(evidence,sort_keys=True).encode()).hexdigest()
+ if not c['key'] or c['errors'] or not c['research_effort']: return {'status':'unconfigured','stage':'research','payload_digest':digest,'doctor':doctor(base)}
+ out=_call(c['key'],_payload(RESEARCH_MODEL,c['research_effort'],_research_prompt(digest),'retail_research',_research_schema()),transport)
+ if out.get('ok'):
+  errors=strict_research_errors(out['result'],set(out['response_metadata']['source_urls']))
+  if errors: out.update({'ok':False,'error':'schema_validation_failed','validation_errors':errors})
+ return {'status':'ok' if out.get('ok') else 'failed','stage':'research','payload_digest':digest,**out}
+def validate(base,report,transport=requests.post):
+ c=config(base); digest=hashlib.sha256(json.dumps(report,sort_keys=True).encode()).hexdigest()
+ if not c['key'] or c['errors']: return {'status':'unconfigured','stage':'validator','report_digest':digest,'doctor':doctor(base)}
+ out=_call(c['key'],_payload(VALIDATOR_MODEL,'high',_validator_prompt(digest,report),'retail_validation',_validator_schema()),transport)
+ if out.get('ok'):
+  errors=strict_validator_errors(out['result'],digest)
+  if errors: out.update({'ok':False,'error':'schema_validation_failed','validation_errors':errors})
+ return {'status':'ok' if out.get('ok') else 'failed','stage':'validator','report_digest':digest,**out}
+def strict_research_errors(x,urls):
+ errors=[]; allowed={'id','text','evidence_type','period','status','evidence_urls','source_dates','limitations'}
+ if not isinstance(x,dict): return ['root:not_object']
+ if set(x)!={'claims','seasonality','limitations'}: errors.append('root:unknown_or_missing_fields')
+ if not isinstance(x.get('claims'),list): return errors+['claims:not_list']
+ ps=[str(c.get('period')) for c in x['claims'] if isinstance(c,dict)]; ids=[c.get('id') for c in x['claims'] if isinstance(c,dict)]
+ if len(ps)!=3 or set(ps)!=set(PERIODS): errors.append('claims:require_exactly_one_each_of_7_30_365')
+ if len(ids)!=len(set(ids)) or not all(isinstance(i,str) and i for i in ids): errors.append('claims:ids_missing_or_duplicate')
+ for n,c in enumerate(x['claims']):
+  if not isinstance(c,dict) or set(c)!=allowed: errors.append(f'claims[{n}]:unknown_or_missing_fields'); continue
+  if c['period'] not in PERIODS: errors.append(f'claims[{n}].period:invalid')
+  if c['status'] not in RESEARCH_STATUSES: errors.append(f'claims[{n}].status:invalid')
+  if c['evidence_type'] not in ('search_interest','rank_change_24h','sales','macro_context','mixed','unavailable'): errors.append(f'claims[{n}].evidence_type:invalid')
+  for k in ('evidence_urls','source_dates','limitations'):
+   if not isinstance(c[k],list) or not all(isinstance(i,str) for i in c[k]): errors.append(f'claims[{n}].{k}:must_be_string_array')
+  if not set(c['evidence_urls'])<=urls: errors.append(f'claims[{n}].evidence_urls:not_returned_by_web_search')
+ s=x.get('seasonality'); allowed_s={'status','text','evidence_urls','limitations'}
+ if not isinstance(s,dict) or set(s)!=allowed_s: errors.append('seasonality:unknown_or_missing_fields')
+ elif s['status'] not in RESEARCH_STATUSES: errors.append('seasonality.status:invalid')
+ elif not isinstance(s['evidence_urls'],list) or not set(s['evidence_urls'])<=urls: errors.append('seasonality.evidence_urls:not_returned_by_web_search')
+ if not isinstance(x.get('limitations'),list) or not all(isinstance(i,str) for i in x.get('limitations',[])): errors.append('limitations:must_be_string_array')
+ return errors
+def strict_research(x,urls): return not strict_research_errors(x,urls)
+def strict_validator_errors(x,digest):
+ errors=[]
+ if not isinstance(x,dict): return ['root:not_object']
+ if set(x)!={'approved','report_digest','claims','accuracy','completeness','quality'}: errors.append('root:unknown_or_missing_fields')
+ if x.get('report_digest')!=digest: errors.append('report_digest:mismatch')
+ if not isinstance(x.get('approved'),bool): errors.append('approved:not_boolean')
  for d in ('accuracy','completeness','quality'):
-  if set(x[d])!={'status','reasons'} or x[d]['status'] not in ('pass','warn','fail') or not isinstance(x[d]['reasons'],list): return False
- ids=[c.get('id') for c in x['claims']]
- return len(ids)==len(set(ids)) and all(set(c)=={'id','accuracy','completeness','quality','reasons','evidence_urls'} and all(c[k] in ('pass','warn','fail') for k in ('accuracy','completeness','quality')) for c in x['claims'])
+  z=x.get(d)
+  if not isinstance(z,dict) or set(z)!={'status','reasons'} or z.get('status') not in VALIDATION_STATUSES or not isinstance(z.get('reasons'),list) or not all(isinstance(i,str) for i in z.get('reasons',[])): errors.append(f'{d}:invalid')
+ claims=x.get('claims')
+ if not isinstance(claims,list): return errors+['claims:not_list']
+ ids=[]
+ for n,c in enumerate(claims):
+  if not isinstance(c,dict) or set(c)!={'id','accuracy','completeness','quality','reasons','evidence_urls'}: errors.append(f'claims[{n}]:unknown_or_missing_fields'); continue
+  ids.append(c['id'])
+  if not isinstance(c['id'],str) or not c['id'] or any(c[k] not in VALIDATION_STATUSES for k in ('accuracy','completeness','quality')) or not isinstance(c['reasons'],list) or not isinstance(c['evidence_urls'],list): errors.append(f'claims[{n}]:invalid')
+ if len(ids)!=len(set(ids)): errors.append('claims:duplicate_ids')
+ return errors
+def strict_validator(x,digest): return not strict_validator_errors(x,digest)
