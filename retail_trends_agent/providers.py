@@ -53,21 +53,24 @@ def collect_census(rawdir, con=None):
        data=requests.get(xls,timeout=30,headers={'User-Agent':'retail-trends-agent/0.1 contact: research'}); data.raise_for_status(); p,h=_raw(rawdir,'census-mrts-sales',data.content)
        if data.content[:2]==b'PK':
         import openpyxl
-        sheet=openpyxl.load_workbook(io.BytesIO(data.content),read_only=True,data_only=True).active
-        matrix=list(sheet.iter_rows(values_only=True)); nrows=len(matrix); ncols=max((len(x) for x in matrix),default=0); cell=lambda r,c: matrix[r][c] if c<len(matrix[r]) else ''
-       else:
-        import xlrd
-        sheet=xlrd.open_workbook(file_contents=data.content).sheet_by_index(0); nrows=sheet.nrows; ncols=sheet.ncols; cell=lambda r,c: sheet.cell_value(r,c)
-       rows=[]
-      # Official horizontal time-series: retain numeric cells with visible date/category labels as macro context.
-       for rix in range(min(nrows,300)):
-        label=' '.join(str(cell(rix,c)).strip() for c in range(min(3,ncols)) if str(cell(rix,c)).strip())
-        if not label: continue
-        for cix in range(3,min(ncols,30)):
-         value=cell(rix,cix)
-         if isinstance(value,(int,float)) and value>0: rows.append(value)
-       # Do not persist cells without a correctly parsed period/category header; a guessed date is fabricated evidence.
-       return {'status':'collected_raw_unparsed','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':0,'numeric_cells_seen':len(rows),'scope':'macro category context only; header/date mapping pending'}
+        book=openpyxl.load_workbook(io.BytesIO(data.content),read_only=True,data_only=True)
+        sheets=list(book.worksheets)
+       else: raise ValueError('unsupported Census workbook format')
+       rows=[]; refs=[]
+       for sheet in sheets:
+        matrix=list(sheet.iter_rows(values_only=True)); headers=matrix[4] if len(matrix)>4 else []
+        periods={i:__import__('datetime').datetime.strptime(re.sub(r'\(p\)','',str(v)).replace('.','').strip(),'%b %Y').date().isoformat() for i,v in enumerate(headers) if isinstance(v,str) and re.match(r'^[A-Z][a-z]+\.? \d{4}',v)}
+        mode=None
+        for rix,row in enumerate(matrix):
+         label=str(row[1]).strip() if len(row)>1 and row[1] else ''
+         if label in ('NOT ADJUSTED','SEASONALLY ADJUSTED'): mode=label.lower().replace(' ','_'); continue
+         if not mode or not label or label.startswith('('): continue
+         code=str(row[0]).strip() if row and row[0] not in (None,'') else 'aggregate'
+         for cix,period in periods.items():
+          if cix<len(row) and isinstance(row[cix],(int,float)):
+           rows.append(('census','category:'+code+' '+label,'US','monthly_retail_sales_'+mode,'million_usd',period,float(row[cix]),xls,now(),str(p),h,'Official Census MRTS macro category context; not SKU/product',0)); refs.append({'sheet':sheet.title,'cell':sheet.cell(rix+1,cix+1).coordinate,'period':period,'value':float(row[cix]),'category':label,'adjustment':mode})
+       if con and rows: insert(con,rows)
+       return {'status':'collected','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':len(rows),'latest_period':max(x['period'] for x in refs),'sample_cells':refs[-3:],'scope':'macro category context only; units millions USD; adjusted and not-adjusted separated'}
       except Exception as e: return {'status':'unavailable','reason':'CENSUS fallback failed: '+type(e).__name__,'official_page':fallback,'retrieved_at':now()}
     url='https://api.census.gov/data/timeseries/eits/mrtsadv?get=data_type_code,time_slot_id,seasonally_adj,category_code,cell_value,error_data&for=us:*&time=from+2024-01&key='+key
     err=None
