@@ -36,6 +36,12 @@ Only complete adjacent periods are computed (7 vs prior 7, 30 vs prior 30, 365 v
 
 Official references: [Census API](https://api.census.gov/data/timeseries/eits/mrtsadv.html), [Census current release schedule](https://www.census.gov/retail/release_schedule.html), [Google Trends](https://trends.google.com/trends/), [Amazon Movers & Shakers](https://www.amazon.com/gp/movers-and-shakers), [Similarweb developer docs](https://developers.similarweb.com/).
 
+## Live sources and delivery
+
+Each run attempts the documented Census API when configured, public Google Trending Now RSS as **fresh discovery only**, and a single respectful Amazon Movers & Shakers snapshot fetch. RSS/news spikes and Amazon 24-hour rank movement are never sales or comparable-period ranking evidence. Google’s official Trends API is alpha access only; unconfigured credentials remain unconfigured. Census category context is stored separately and is not a product ranking.
+
+`retail-trends email-doctor` reports only SMTP configured/missing field names. `retail-trends email-dry-run RUNTIME_RUN_DIR` writes a safe `.eml` without sending. Sending occurs after validation only when an existing authenticated relay has `SMTP_HOST`, `SMTP_PORT`, `SMTP_SENDER`, `SMTP_USERNAME`, and `SMTP_PASSWORD`; STARTTLS/SSL verifies certificates. The two authorized recipients are fixed in runtime code, attachments are HTML/Markdown/validation JSON only, and SMTP acceptance is not claimed to be inbox delivery.
+
 ## Weekly orchestration
 
 `retail-trends run` locks against overlap, collects only configured/accessible sources, writes atomic per-run files under ignored `runtime/runs/`, then invokes `retail_trends_agent.validation_hook` as a separate JSON subprocess with a 60-second bounded timeout. The hook checks deterministic accuracy (math, windows, hashes, provenance and semantics), completeness (periods, seasonality, dates, coverage and limitations), and rule-based presentation quality. It fails closed on a crash, timeout, malformed contract, no data, or failed mandatory check. A period may pass independently; incomplete 30/365 history never invalidates a supported 7-day result. `runtime/last-good.*` changes only for approved runs.

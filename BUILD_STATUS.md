@@ -25,3 +25,9 @@
 - Focused outside-sandbox check superseded the sandbox-only observation: `opc` has a running user manager and `/run/user/1000/bus`, but `loginctl` reports `Linger=no`. The existing `cronie 1.5.7` daemon is active and documents `CRON_TZ`; the empty `opc` crontab was therefore safely populated with exactly one project entry: `CRON_TZ=America/New_York` and Monday `12:00` absolute `.venv/bin/retail-trends run`. No systemd timer is enabled, no linger/privilege/timezone/daemon/security setting was changed, and cron skips missed runs.
 - Validator contract hardened: it now requires contract version, boolean decision, a SHA-256 matching the exact research input, matching run ID, and all three `accuracy`/`completeness`/`quality` enum dimensions with reason arrays. Arbitrary valid JSON fails closed.
 - Cron correction: the active entry and committed template explicitly `cd /home/opc/Projects/retail-trends-agent` and pass `--project /home/opc/Projects/retail-trends-agent`; runtime is present and writable. This prevents cron's default home working directory from misplacing SQLite/runtime outputs.
+
+## Live collectors and SMTP — 2026-09-15 UTC
+
+- Google Trending Now RSS collected real public discovery signals with raw hash; they remain explicitly excluded from retail/sales rankings. Amazon returned an access-control response and was recorded blocked without bypass. Google Trends historical API is early-access only and no access configuration is present.
+- Census now downloads the official MRTS sales XLS fallback and stores parsed macro category-context cells when no API key exists; it is never product/SKU evidence.
+- SMTP doctor found no configured relay fields. Delivery is not attempted; dry runs create only a local `.eml` attachment bundle.

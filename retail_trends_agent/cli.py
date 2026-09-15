@@ -4,6 +4,7 @@ from .core import db, import_csv, import_google_trends, import_amazon_snapshot, 
 from .providers import doctor, collect_census
 from .validate import validate
 from .orchestrator import run as orchestrated_run
+from .email_delivery import doctor as email_doctor, deliver
 def root(p): return Path(p).resolve()
 def dump(obj, path):
  Path(path).parent.mkdir(parents=True,exist_ok=True); Path(path).write_text(json.dumps(obj,indent=2)+'\n')
@@ -19,7 +20,7 @@ def main():
  p=argparse.ArgumentParser(); p.add_argument('--project',default='.'); p.add_argument('--config',default='config/default.json'); sub=p.add_subparsers(dest='cmd',required=True)
  sub.add_parser('doctor'); c=sub.add_parser('collect'); c.add_argument('--source',default='census'); i=sub.add_parser('import'); i.add_argument('csv'); i.add_argument('--source',required=True,choices=['csv','google_trends','amazon_movers','circana','niq','similarweb']); i.add_argument('--product'); i.add_argument('--geography',default='US'); i.add_argument('--synthetic',action='store_true')
  r=sub.add_parser('research'); r.add_argument('--as-of',default=now()[:10]); r.add_argument('--top-n',type=int); r.add_argument('--geography'); r.add_argument('--products',help='comma-separated watchlist override'); r.add_argument('--out',default='reports/research.json')
- v=sub.add_parser('validate'); v.add_argument('report'); v.add_argument('--out',default='reports/validated.json'); q=sub.add_parser('report'); q.add_argument('report'); q.add_argument('--out',default='reports/report.md'); z=sub.add_parser('run'); z.add_argument('--as-of'); z.add_argument('--validator-timeout',type=int,default=60)
+ v=sub.add_parser('validate'); v.add_argument('report'); v.add_argument('--out',default='reports/validated.json'); q=sub.add_parser('report'); q.add_argument('report'); q.add_argument('--out',default='reports/report.md'); z=sub.add_parser('run'); z.add_argument('--as-of'); z.add_argument('--validator-timeout',type=int,default=60); e=sub.add_parser('email-doctor'); m=sub.add_parser('email-dry-run'); m.add_argument('run_dir')
  a=p.parse_args(); base=root(a.project); (base/'data').mkdir(parents=True,exist_ok=True); con=db(base/'data'/'retail.sqlite'); cfg=json.loads((base/a.config).read_text()) if (base/a.config).exists() else {}
  if a.cmd=='doctor': print(json.dumps(doctor(),indent=2))
  elif a.cmd=='collect': print(json.dumps(collect_census(base/'data'/'live',con) if a.source=='census' else {'status':'unavailable','reason':'supported CSV import required','source':a.source},indent=2))
@@ -34,5 +35,8 @@ def main():
  elif a.cmd=='validate': dump(validate(con,json.loads(Path(a.report).read_text())),base/a.out); print(base/a.out)
  elif a.cmd=='run':
   result=orchestrated_run(base,a.as_of,a.validator_timeout); print(json.dumps(result)); return result['exit_code']
+ elif a.cmd=='email-doctor': print(json.dumps(email_doctor(base),indent=2))
+ elif a.cmd=='email-dry-run':
+  rd=Path(a.run_dir); final=json.loads((rd/'final.json').read_text()); result=json.loads((rd/'validation.json').read_text()); x=deliver(base,final['run_id'],final['orchestration']['released'] and 'approved' or 'incomplete','<html><body>Retail trends diagnostic</body></html>',markdown(final),json.dumps(result),True); print(json.dumps(x));
  else: Path(base/a.out).parent.mkdir(parents=True,exist_ok=True); Path(base/a.out).write_text(markdown(json.loads(Path(a.report).read_text()))); print(base/a.out)
 if __name__=='__main__': main()

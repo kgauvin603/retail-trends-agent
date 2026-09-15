@@ -1,9 +1,11 @@
 """Locked weekly orchestration. A report is released only after separate hook approval."""
 import fcntl, json, os, subprocess, sys, uuid, hashlib
+import html
 from datetime import datetime, timezone
 from pathlib import Path
 from .core import db, research
-from .providers import doctor, collect_census
+from .providers import doctor, collect_census, collect_google_rss, collect_amazon_movers
+from .email_delivery import deliver
 
 def atomic(path,obj):
  path=Path(path); path.parent.mkdir(parents=True,exist_ok=True); tmp=path.with_suffix(path.suffix+'.tmp'); tmp.write_text(json.dumps(obj,indent=2)+'\n'); os.replace(tmp,path)
@@ -22,7 +24,7 @@ def run(base, as_of=None, timeout=60):
  try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
  except BlockingIOError: return {'status':'overlap','exit_code':3,'reason':'another run holds lock'}
  runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]; out=runtime/'runs'/runid; out.mkdir(parents=True); con=db(base/'data'/'retail.sqlite')
- source={'census':collect_census(base/'data'/'live',con)}
+ source={'census':collect_census(base/'data'/'live',con),'google_trending_rss':collect_google_rss(base/'data'/'live'),'amazon_movers':collect_amazon_movers(base/'data'/'live'), 'circana':{'status':'unconfigured'},'niq':{'status':'unconfigured'},'similarweb':{'status':'unconfigured'}}
  report=research(con,as_of or datetime.now(timezone.utc).date().isoformat(),10); report['source_status']=source; report['run_id']=runid; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); atomic(out/'research.json',report)
  cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
  try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
@@ -33,6 +35,8 @@ def run(base, as_of=None, timeout=60):
   if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
  atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':bool(result.get('ok'))}; atomic(out/'final.json',final); (out/'final.md').write_text(markdown(final))
  status='approved' if result.get('ok') else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error')});
+ body='<html><body><h1>Retail trends '+html.escape(status.upper())+'</h1><p>Run '+html.escape(runid)+'</p><p>Metrics and limitations are in the attached report; this is not a sales/global-fastest claim.</p></body></html>'
+ delivery=deliver(base,runid,status,body,markdown(final),json.dumps(result,indent=2),dry_run=False); atomic(out/'delivery.json',delivery)
  if status=='approved':
   atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))
  fd.close()

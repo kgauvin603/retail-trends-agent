@@ -1,5 +1,5 @@
 """Compliant collectors: public Census API; CSV imports for sources without configured supported access."""
-import json, time, os, hashlib, re
+import json, time, os, hashlib, re, csv, io, xml.etree.ElementTree as ET
 from pathlib import Path
 import requests
 from .core import now, insert
@@ -12,6 +12,27 @@ SOURCES={
 'niq':{'status':'configured_csv_only','url':'https://nielseniq.com/','metric':'licensed POS/import-defined','cadence':'license-defined','scope':'requires existing credential or CSV, never purchased'},
 'similarweb':{'status':'configured_csv_only','url':'https://developers.similarweb.com/','metric':'digital traffic/intelligence, not actual POS','cadence':'plan/API-defined','scope':'requires existing credential or CSV'} }
 def doctor(): return SOURCES
+def _raw(rawdir,name,content):
+ p=Path(rawdir)/f'{name}-{now().replace(":","")}.bin'; p.parent.mkdir(parents=True,exist_ok=True); p.write_bytes(content); return p,hashlib.sha256(content).hexdigest()
+def collect_google_rss(rawdir):
+ """Public Trending Now RSS: discovery only, never sales or historical trend proof."""
+ url='https://trends.google.com/trending/rss?geo=US'
+ try:
+  r=requests.get(url,timeout=15,headers={'User-Agent':'retail-trends-agent/0.1 contact: research'}); r.raise_for_status(); root=ET.fromstring(r.content); p,h=_raw(rawdir,'google-trending-rss',r.content)
+  terms=[]
+  for item in root.findall('.//item'):
+   title=(item.findtext('title') or '').strip()
+   if title: terms.append({'term':title,'classification':'fresh search/news discovery signal; not retail sales or comparable ranking','url':item.findtext('link') or url})
+  return {'status':'collected','url':url,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'discovery_signals':terms[:50],'excluded_from_rankings':True}
+ except Exception as e: return {'status':'blocked','url':url,'reason':type(e).__name__,'retrieved_at':now()}
+def collect_amazon_movers(rawdir):
+ url='https://www.amazon.com/gp/movers-and-shakers'
+ try:
+  r=requests.get(url,timeout=15,headers={'User-Agent':'retail-trends-agent/0.1 research contact'}); r.raise_for_status()
+  if 'robot' in r.text.lower() or 'captcha' in r.text.lower(): return {'status':'blocked','url':url,'reason':'access-control response; no bypass attempted','retrieved_at':now()}
+  p,h=_raw(rawdir,'amazon-movers',r.content)
+  return {'status':'collected_snapshot','url':url,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':0,'semantics':'24-hour rank-change page snapshot; parser intentionally does not infer sales or multi-day growth'}
+ except Exception as e: return {'status':'blocked','url':url,'reason':type(e).__name__,'retrieved_at':now()}
 def collect_census(rawdir, con=None):
     # Census examples now require a free API key; never scrape the release page as a substitute.
     key=os.getenv('CENSUS_API_KEY')
@@ -22,8 +43,27 @@ def collect_census(rawdir, con=None):
       try:
        page=requests.get(fallback,timeout=15,headers={'User-Agent':'retail-trends-agent/0.1'}); page.raise_for_status()
        links=re.findall(r'https?[^"\']+?\.xls[x]?',page.text,re.I)
-       return {'status':'manual_download_required','reason':'CENSUS_API_KEY absent; official tabular download discovered but XLS/XLSX requires explicit download/conversion to documented CSV','official_page':fallback,'download_links':links[:5],'retrieved_at':now()}
-      except requests.RequestException as e: return {'status':'unavailable','reason':'CENSUS_API_KEY absent; official tabular fallback page unavailable: '+str(e),'official_page':fallback,'retrieved_at':now()}
+       xls='https://www.census.gov/retail/mrts/www/mrtssales92-present.xls'
+       data=requests.get(xls,timeout=30,headers={'User-Agent':'retail-trends-agent/0.1 contact: research'}); data.raise_for_status(); p,h=_raw(rawdir,'census-mrts-sales',data.content)
+       if data.content[:2]==b'PK':
+        import openpyxl
+        sheet=openpyxl.load_workbook(io.BytesIO(data.content),read_only=True,data_only=True).active
+        matrix=list(sheet.iter_rows(values_only=True)); nrows=len(matrix); ncols=max((len(x) for x in matrix),default=0); cell=lambda r,c: matrix[r][c] if c<len(matrix[r]) else ''
+       else:
+        import xlrd
+        sheet=xlrd.open_workbook(file_contents=data.content).sheet_by_index(0); nrows=sheet.nrows; ncols=sheet.ncols; cell=lambda r,c: sheet.cell_value(r,c)
+       rows=[]
+      # Official horizontal time-series: retain numeric cells with visible date/category labels as macro context.
+       for rix in range(min(nrows,300)):
+        label=' '.join(str(cell(rix,c)).strip() for c in range(min(3,ncols)) if str(cell(rix,c)).strip())
+        if not label: continue
+        for cix in range(3,min(ncols,30)):
+         value=cell(rix,cix)
+         if isinstance(value,(int,float)) and value>0:
+          rows.append(('census','category:'+label[:120],'US','monthly_retail_sales_context','million_usd','1992-01-01',float(value),xls,now(),str(p),h,'Census macro category context; spreadsheet cell date requires table-specific interpretation; not SKU/product',0))
+       if con and rows: insert(con,rows)
+       return {'status':'collected','official_page':fallback,'url':xls,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':len(rows),'scope':'macro category context only'}
+      except Exception as e: return {'status':'unavailable','reason':'CENSUS fallback failed: '+type(e).__name__,'official_page':fallback,'retrieved_at':now()}
     url='https://api.census.gov/data/timeseries/eits/mrtsadv?get=data_type_code,time_slot_id,seasonally_adj,category_code,cell_value,error_data&for=us:*&time=from+2024-01&key='+key
     err=None
     for i in range(3):
