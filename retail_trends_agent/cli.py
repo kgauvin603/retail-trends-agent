@@ -24,7 +24,14 @@ def main():
  qd=sub.add_parser('prepare-delivery'); qd.add_argument('run_dir'); qdd=sub.add_parser('prepare-delivery-detached'); qdd.add_argument('run_dir')
  a=p.parse_args(); base=root(a.project); (base/'data').mkdir(parents=True,exist_ok=True); con=db(base/'data'/'retail.sqlite'); cfg=json.loads((base/a.config).read_text()) if (base/a.config).exists() else {}
  if a.cmd=='doctor': print(json.dumps(doctor(),indent=2))
- elif a.cmd=='collect': print(json.dumps(collect_census(base/'data'/'live',con) if a.source=='census' else collect_best_sellers(base/'data'/'live') if a.source=='amazon_bestsellers' else collect_amazon_movers(base/'data'/'live') if a.source=='amazon_movers' else {'status':'unavailable','reason':'supported source import required; use the provider doctor for access details','source':a.source},indent=2))
+ elif a.cmd=='collect':
+  from .tools import collect_data
+  name={'serpapi':'google_shopping_discovery','apify':'apify_amazon'}.get(a.source,a.source)
+  if a.source=='serpapi': cfg={**cfg,'google_shopping_provider':'serpapi'}
+  if a.source=='apify': cfg={**cfg,'apify_enabled':True}
+  try: result=collect_data(base,con,cfg,only_sources=[name])['source_status'][name]
+  except ValueError: result={'status':'unavailable','code':'unsupported_source'}
+  print(json.dumps(result,indent=2))
  elif a.cmd=='import':
   n=import_google_trends(con,a.csv,a.product,a.geography,a.synthetic) if a.source=='google_trends' else (import_amazon_snapshot(con,a.csv,a.synthetic) if a.source=='amazon_movers' else import_csv(con,a.csv,a.source,a.synthetic))
   print(json.dumps({'inserted':n,'source':a.source},indent=2))

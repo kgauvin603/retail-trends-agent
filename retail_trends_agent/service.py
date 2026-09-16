@@ -14,11 +14,14 @@ def source_statuses(sources):
     output=[]
     for name,value in sorted(sources.items()):
         status=value.get('status','unconfigured')
-        normalized={'collected':'ready','imported':'manual_import','partial':'degraded','empty':'empty','blocked':'blocked','unavailable':'unavailable','unconfigured':'not_connected'}.get(status,'unavailable')
+        normalized={'collected':'ready','imported':'manual_import','partial':'degraded','pending':'pending','empty':'empty','blocked':'blocked','unavailable':'unavailable','unconfigured':'not_connected'}.get(status,'unavailable')
         rows=value.get('rows',value.get('sample_cells',value.get('points',value.get('discovery_signals',[]))))
         if 'groups' in value: rows=[r for g in value['groups'] for r in g.get('rows',[]) if r.get('classification')=='product']
-        output.append({'id':name,'status':normalized,'code':value.get('code',normalized),
-                       'records':len(rows),'record_type':{'census':'macro_series','google_seasonality':'weekly_observations','google_shopping_discovery':'product_queries','google_trending_rss':'news_queries','pinterest':'topics','helium10':'estimated_products','amazon_movers':'product_ranks','amazon_bestsellers':'product_ranks'}.get(name,'observations'),'http_status':value.get('http_status'),'retrieved_at':value.get('retrieved_at') or max((g.get('retrieved_at','') for g in value.get('groups',[])),default=None),
+        output.append({'id':name,'status':normalized,'code':value.get('code',normalized),'provider':value.get('provider'),
+                       'unreviewed_queries':value.get('unreviewed_queries',0),
+                       'returned_queries':sum(len(g.get('rows',[])) for g in value.get('groups',[])),
+                       'list_counts':{k:value.get('list_counts',{}).get(k,0) for k in ('bestseller','movers')} if name=='apify_amazon' else None,
+                       'records':len(rows),'record_type':{'census':'macro_series','google_seasonality':'weekly_observations','google_shopping_discovery':'product_queries','google_trending_rss':'news_queries','pinterest':'topics','helium10':'estimated_products','amazon_movers':'product_ranks','amazon_bestsellers':'product_ranks','apify_amazon':'product_ranks'}.get(name,'observations'),'http_status':value.get('http_status'),'retrieved_at':value.get('retrieved_at') or max((g.get('retrieved_at','') for g in value.get('groups',[])),default=None),
                        'automatic':value.get('automatic',name in ('census','amazon_bestsellers','amazon_movers','google_trending_rss')),
                        'retryable':value.get('retryable',False) is True})
     return output

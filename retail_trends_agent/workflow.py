@@ -76,6 +76,9 @@ def execute(base,out,con,cfg,source,as_of,timeout=60,replay=False,seed_research=
                 if verify_context(source):
                     for name in ('helium10','pinterest','google_seasonality'):
                         if verify_context({name:source.get(name,{})}): integrity_sources.append(name); actions.append({'kind':'refresh_source','source':name})
+                from .scrapers import verify_apify
+                if verify_apify(source.get('apify_amazon',{})):
+                    integrity_sources.append('apify_amazon'); actions.append({'kind':'refresh_source','source':'apify_amazon'})
                 issues.extend(issue('source_integrity',name) for name in integrity_sources)
                 if not integrity_sources: issues.append(issue('source_integrity'))
         return issues or [issue('publication_rejected')],actions
@@ -133,7 +136,7 @@ def execute(base,out,con,cfg,source,as_of,timeout=60,replay=False,seed_research=
                                 name=claim_source['candidate_id']
                                 candidate_corrections.setdefault(name,{'claim_id':identifier,'claims':[]})['claims'].append({'claim_id':identifier,'reasons':claim.get('reasons',[])})
                                 actions.append({'kind':'research_candidate','candidate_id':name})
-                            elif claim_source['source'] in ('census','google_shopping_discovery','amazon_bestsellers','amazon_movers','helium10','pinterest','google_seasonality'):
+                            elif claim_source['source'] in ('census','google_shopping_discovery','amazon_bestsellers','amazon_movers','apify_amazon','helium10','pinterest','google_seasonality'):
                                 actions.append({'kind':'refresh_source','source':claim_source['source']})
                     feedback_by_candidate.update(candidate_corrections)
         text=markdown(report); payload=validation_payload(report,text,det.get('dimensions',{}))

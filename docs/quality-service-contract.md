@@ -51,3 +51,5 @@ Run states are `collecting`, `researching`, `validating`, `repairing`, `approved
 Source fields are `id`, `status`, `code`, `records`, `record_type`, `http_status`, `retrieved_at`, `automatic`, and `retryable`. Source states distinguish `ready`, `manual_import`, `degraded`, `empty`, `blocked`, `unavailable`, and `not_connected`. This is operational collection health, not a substitute for claim validation. Public status objects exclude model prompts, private paths, credentials, and raw source bodies.
 
 Reports are immutable dated snapshots. Serving an approved historical report does not claim that its underlying data is current; a new weekly run needs fresh evidence and its own approval. Browser imports do not become unattended integrations because they passed one report's validation.
+
+Authenticated scraper statuses add `provider`, `returned_queries`, `unreviewed_queries`, and `list_counts`. `pending` identifies an Apify run that can be resumed; no duplicate actor is started during polling. See [scraper integrations](scraper-integrations.md).

@@ -15,6 +15,9 @@ def manifest(report):
     for row in value.get('rows',[])[:top_n]:
         add('amazon-mover-'+row['asin'],'amazon_movers',f"{row['product']} ({row['asin']}): mover rank {row['mover_rank']}, current sales rank {row['current_sales_rank']}, previous rank {row['previous_sales_rank']}, reported improvement {row['rank_increase_pct']}% over 24 hours in {value['category']}, captured {value['retrieved_at']}. Rank movement, not sales growth.",value['url'])
     value=source.get('helium10',{})
+    for row in source.get('apify_amazon',{}).get('rows',[])[:top_n]:
+        add('apify-'+row['list_type']+'-'+row['asin'],'apify_amazon',
+            f"{row['product']} ({row['asin']}): position {row['rank']} on Amazon US Kitchen & Dining {row['list_type']} list, retrieved via Apify at {row['retrieved_at']}. List position only; no sales growth or rank-change percentage measured.",row['url'])
     for row in value.get('rows',[]):
         add('helium10-'+row['asin'],'helium10',f"{row['product']} ({row['asin']}): estimated monthly units {row['estimated_monthly_sales']}, estimated revenue {row['estimated_monthly_revenue']}; rounded estimates, not actual POS or growth.",value['url'])
     value=source.get('pinterest',{})

@@ -81,3 +81,7 @@ The preview collects sources, validates saved records, and requests Astra review
 ## PASS-only publication and app readiness
 
 The production workflow now uses a bounded correction-and-revalidation loop. WARN and FAIL both prevent email and API publication, including live-test email. Saved approval must cover the exact report and every claim; no client can approve a report by setting a boolean. Read the [quality and client contract](docs/quality-service-contract.md) for repair limits, Amazon diagnostics, versioned source/job statuses, and CLI read-model commands. The service boundary is ready for an authenticated HTTP adapter; no public API listener or iPhone app is deployed by this change.
+
+## Automated scraper connections
+
+SerpApi now collects Google Shopping rising queries for the week, month, and year. Apify provides a bounded Amazon list collector. See [configuration, limits, validation, and commands](docs/scraper-integrations.md). Both run through the existing collection tool and PASS-only publication gate.

@@ -35,11 +35,13 @@ def _safe_status(source):
  return {k:{a:v.get(a) for a in ('status','reason','url','geography','required_access') if a in v} for k,v in source.items() if isinstance(v,dict)}
 def collect_data(base,con,cfg,replay=False,only_sources=None):
  if replay:return {'source_status':{'replay':{'status':'replay_no_network'}}}
+ from .scrapers import collect_serpapi, collect_apify
  raw=Path(base)/'data'/'live'
  collectors={'census':lambda:collect_census(raw,con),
  'google_trends_historical':lambda:collect_google_historical(raw,con,cfg.get('products',[]),cfg.get('geography','US')),
  'google_trending_rss':lambda:collect_google_rss(raw),
- 'google_shopping_discovery':lambda:load_discovery(base),
+ 'google_shopping_discovery':lambda:collect_serpapi(base,cfg) if cfg.get('google_shopping_provider')=='serpapi' else load_discovery(base),
+ 'apify_amazon':lambda:collect_apify(base,cfg),
  'amazon_movers':lambda:collect_amazon_movers(raw),
  'amazon_bestsellers':lambda:collect_best_sellers(raw)}
  context_names={'helium10','pinterest','google_seasonality'}

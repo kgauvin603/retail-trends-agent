@@ -48,6 +48,14 @@ def markdown(report):
         for row in movers['rows'][:limit]:
             s.append(f"| {row['mover_rank']} | [{clean(row['product'])}](https://www.amazon.com/dp/{row['asin']}) | {row['current_sales_rank']:,} | {row['previous_sales_rank']:,} | +{row['rank_increase_pct']:g}% |")
         s += [f"[Amazon Movers & Shakers source]({movers['url']}). Captured {movers['retrieved_at']} UTC."]
+    apify=source.get('apify_amazon',{})
+    if apify.get('rows'):
+        s += ['', '## Amazon list observations via Apify',
+              'US Kitchen & Dining. These are current list positions; the scraper does not provide measured sales growth or the size of a 24-hour rank change.',
+              '| List | Position | Product |', '| --- | ---: | --- |']
+        for row in apify['rows'][:limit]:
+            s.append(f"| {clean(row['list_type'])} | {row['rank']} | [{clean(row['product'])}](https://www.amazon.com/dp/{row['asin']}) |")
+        s += [f"[Apify collector]({apify['url']}). Captured {apify['retrieved_at']}."]
     helium=source.get('helium10',{})
     if helium.get('rows'):
         s += ['', '## Helium 10 — sales estimates',
@@ -101,13 +109,17 @@ def markdown(report):
         s += [f"[Census advance time series]({macro.get('source_url', 'https://www.census.gov/retail/sales.html')})."]
     s += ['', '## Source coverage', '| Source | This run |', '| --- | --- |']
     labels = {'amazon_movers': 'Amazon Movers & Shakers (24 hours)', 'census': 'Census advance retail sales (monthly)',
-              'amazon_bestsellers':'Amazon Best Sellers', 'helium10':'Helium 10', 'pinterest':'Pinterest Trends', 'tiktok':'TikTok Creative Center',
+              'amazon_bestsellers':'Amazon Best Sellers', 'apify_amazon':'Apify Amazon lists', 'helium10':'Helium 10', 'pinterest':'Pinterest Trends', 'tiktok':'TikTok Creative Center',
               'google_shopping_discovery': 'Google Shopping rising queries', 'google_trends_historical': 'Google Trends historical API',
               'circana': 'Circana licensed POS', 'niq': 'NIQ licensed POS', 'similarweb': 'Similarweb retail estimates'}
     for key, label in labels.items():
         state = report.get('source_status', {}).get(key, {})
         status=state.get('status','not connected')
-        if status=='imported': description='Fresh browser capture; automatic refresh is not connected.'
+        if key=='google_shopping_discovery' and state.get('provider')=='serpapi':
+            description=f"Automatic SerpApi collection: {state.get('code','unavailable')}. New queries require product classification before ranking."
+        elif key=='apify_amazon':
+            description=f"Apify collector: {state.get('code','not_connected')}. Best Seller rows: {state.get('list_counts',{}).get('bestseller',0)}; Movers rows: {state.get('list_counts',{}).get('movers',0)}."
+        elif status=='imported': description='Fresh browser capture; automatic refresh is not connected.'
         elif key=='census' and status in ('collected','partial'): description='Official advance estimates available; category context only.'
         elif key=='amazon_bestsellers' and status=='collected': description='Current Kitchen & Dining ranks available; not a growth measure.'
         elif key=='amazon_movers':

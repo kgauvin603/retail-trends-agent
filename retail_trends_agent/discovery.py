@@ -11,7 +11,9 @@ PERIODS = {'7': 'now 7-d', '30': 'today 1-m', '365': 'today 12-m'}
 
 def fresh_capture_time(value):
     """Use one rolling 24-hour freshness rule for import and validation."""
-    captured = datetime.fromisoformat(value)
+    if not isinstance(value,str): raise ValueError('capture timestamp must be text')
+    # Python 3.9 on OCI needs the explicit offset for ISO 8601's UTC Z suffix.
+    captured = datetime.fromisoformat(value[:-1]+'+00:00' if value.endswith('Z') else value)
     if captured.tzinfo is None or captured.utcoffset() is None:
         raise ValueError('capture timestamp must include a timezone')
     captured = captured.astimezone(timezone.utc)
@@ -28,6 +30,23 @@ def parse_capture(capture):
     period = capture['period']
     if query.get('date', ['today 12-m']) != [PERIODS[period]]: raise ValueError('period/filter mismatch')
     if query.get('cat') != ['18']: raise ValueError('Shopping category required')
+    if capture.get('format') == 'serpapi_related_queries_v1':
+        expected={'engine':'google_trends','data_type':'RELATED_QUERIES','q':'','cat':'18','geo':'US',
+                  'gprop':'froogle','date':PERIODS[period],'hl':'en','tz':'0'}
+        if capture['parameters']!=expected: raise ValueError('SerpApi scope mismatch')
+        rows=[]; seen=set()
+        for rank,item in enumerate(capture['rising'],1):
+            term=item['query']; display=item['value']; numeric=item.get('extracted_value')
+            if not isinstance(term,str) or not term.strip() or term.casefold() in seen: raise ValueError('invalid/duplicate query')
+            seen.add(term.casefold())
+            if display=='Breakout': growth=None
+            elif isinstance(display,str) and re.fullmatch(r'\+[\d,]+%',display):
+                growth=int(display[1:-1].replace(',',''))
+                if type(numeric) not in (int,float) or numeric!=growth: raise ValueError('growth mismatch')
+            else: raise ValueError('unexpected rising-query value')
+            rows.append({'provider_rank':rank,'product':term,'growth_pct':growth,'display_growth':display,
+                         'classification':capture.get('classifications',{}).get(term,'unreviewed')})
+        return rows
     found = []
     for page in capture['pages']:
         for rank, term, value in re.findall(r'link Description: (\d+) (.+?) (\+[\d,]+%|Breakout), Value:', page):
