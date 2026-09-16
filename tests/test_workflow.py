@@ -106,3 +106,26 @@ def test_recoverable_collector_failure_is_refreshed_and_revalidated(tmp_path,mon
     assert result['state']=='approved' and result['attempts']==2
     assert collections==[None,['amazon_movers']]
     assert get_report(tmp_path,result['run_id'])['state']=='approved'
+
+
+def test_optional_editorial_context_reaches_research_and_independent_review(tmp_path,monkeypatch):
+    from retail_trends_agent.editorial_sources import parse_article
+    from retail_trends_agent.scrapers import evidence
+    sources=setup(tmp_path,monkeypatch)
+    stamp=datetime.now(timezone.utc).isoformat();url='https://coresight.com/research/consumer-shopping/'
+    html=f'<meta property="article:published_time" content="{stamp}"><main><h1>Consumer shopping research</h1><p>Consumer shopping decisions vary across categories and seasons. This public report provides retail context and should be interpreted within its stated study period and geography before making comparisons.</p></main>'
+    capture={'source':'coresight','url':url,'retrieved_at':stamp,'html':html}
+    row={**parse_article('coresight',url,html,stamp),'retrieved_at':stamp,**evidence(tmp_path,'editorial-coresight',capture)}
+    sources['coresight']={'status':'collected','optional':True,'rows':[row],'url':url,'retrieved_at':stamp}
+    hands=[];reviews=[]
+    def research(**kwargs):hands.append(kwargs['handoff']);return candidate()
+    def validate(base,payload):reviews.append(payload);return verdict(payload)
+    monkeypatch.setattr(tools,'research_candidate',research)
+    monkeypatch.setattr(tools,'llm_validate',validate)
+    monkeypatch.setattr(orchestrator,'deliver_output',lambda *a,**k:{'status':'dry_run'})
+    result=orchestrator.run(tmp_path,email_dry_run=True)
+    assert result['state']=='approved'
+    assert hands[0]['supporting_research_articles'][0]['url']==url
+    assert 'raw_file' not in json.dumps(hands[0]['supporting_research_articles'])
+    assert any(c['source']=='coresight' for c in reviews[0]['report']['evidence_claims'])
+    assert 'Supporting research' in get_report(tmp_path,result['run_id'])['output']['report_markdown']

@@ -5,6 +5,8 @@ import requests
 from .core import now, insert
 
 SOURCES={
+ 'think_with_google':{'status':'optional_public_collector','url':'https://business.google.com/us/think/consumer-insights/','metric':'editorial context','scope':'Dated public research; not product rankings or measured sales'},
+ 'coresight':{'status':'optional_public_collector','url':'https://coresight.com/free-retail-industry-reports/','metric':'editorial context','scope':'Accessible public reports only; restricted reports are skipped'},
 'census':{'status':'public_download','url':'https://www.census.gov/retail/marts/www/timeseries.html','metric':'advance monthly sales, millions USD','cadence':'monthly; official Census release schedule','scope':'US category context; not SKU-level'},
 'amazon_bestsellers':{'status':'public_collector','url':'https://www.amazon.com/gp/bestsellers/kitchen','metric':'current category best-seller rank','cadence':'snapshot each run','scope':'US Kitchen & Dining; not growth or a global retail ranking'},
 'google_shopping_discovery':{'status':'configured_collector','url':'https://trends.google.com/trends/explore','metric':'provider-published rising product-query search interest','cadence':'SerpApi default with one-hour cache; evidence expires after 24 hours','scope':'US Shopping category, Google Shopping search; 7 days, month, 12 months'},

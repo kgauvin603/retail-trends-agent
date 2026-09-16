@@ -64,6 +64,13 @@ def markdown(report):
         for row in helium['rows']:
             s.append(f"| [{clean(row['product'])}](https://www.amazon.com/dp/{row['asin']}) | {row['estimated_monthly_sales']} | {row['estimated_monthly_revenue']} |")
         s += [f"[Helium 10 source]({helium['url']}). K = thousand; M = million. Estimates may include product-family aggregation and have not been reconciled to variant-level sales."]
+    from .editorial_sources import SOURCES as EDITORIAL_SOURCES, article_label
+    for name,spec in EDITORIAL_SOURCES.items():
+        articles=source.get(name,{}).get('rows',[])
+        if articles:
+            s += ['', '## Supporting research — '+spec['label'], 'Public editorial context. Publication dates do not establish study periods or current product demand.']
+            for row in articles:
+                s.append(f"- [{article_label(row['title'])}]({row['url']}) — published {row['published_at']}.")
     # Preserve verified calculated series when available; never show a matrix of null values.
     for key, names in report.get('verified_rankings', {}).items():
         if not names: continue
@@ -108,14 +115,17 @@ def markdown(report):
             s.append(f"| {clean(sample['category'])} | {sample['period'][:7]} | {sample['value']:,.0f} | {pct('mom_pct')} | {pct('yoy_pct')} |")
         s += [f"[Census advance time series]({macro.get('source_url', 'https://www.census.gov/retail/sales.html')})."]
     s += ['', '## Source coverage', '| Source | This run |', '| --- | --- |']
-    labels = {'amazon_movers': 'Amazon Movers & Shakers (24 hours)', 'census': 'Census advance retail sales (monthly)',
+    labels = {'think_with_google':'Think with Google (optional research)', 'coresight':'Coresight Research (optional research)', 'amazon_movers': 'Amazon Movers & Shakers (24 hours)', 'census': 'Census advance retail sales (monthly)',
               'amazon_bestsellers':'Amazon Best Sellers', 'apify_amazon':'Apify Amazon lists', 'helium10':'Helium 10', 'pinterest':'Pinterest Trends', 'tiktok':'TikTok Creative Center',
               'google_shopping_discovery': 'Google Shopping rising queries', 'google_trends_historical': 'Google Trends historical API',
               'circana': 'Circana licensed POS', 'niq': 'NIQ licensed POS', 'similarweb': 'Similarweb retail estimates'}
     for key, label in labels.items():
+        if key=='amazon_movers' and key not in source: continue
         state = report.get('source_status', {}).get(key, {})
         status=state.get('status','not connected')
-        if key=='google_shopping_discovery' and state.get('provider')=='serpapi':
+        if key in EDITORIAL_SOURCES:
+            description=f"Optional public research: {len(state.get('rows',[]))} articles; {state.get('code','unavailable')}. Excluded from product rankings."
+        elif key=='google_shopping_discovery' and state.get('provider')=='serpapi':
             description=f"Automatic SerpApi collection: {state.get('code','unavailable')}. New queries require product classification before ranking."
         elif key=='apify_amazon':
             description=f"Apify collector: {state.get('code','not_connected')}. Best Seller rows: {state.get('list_counts',{}).get('bestseller',0)}."

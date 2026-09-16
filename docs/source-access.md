@@ -32,3 +32,7 @@ The weekly delivery pause remains in force. Source imports do not create an unat
 - Helium 10 OAuth contract: https://github.com/helium10/Helium10-MCP
 - Pinterest Trends: https://trends.pinterest.com/
 - TikTok Creative Center: https://ads.tiktok.com/creative/creativeCenter/trends
+
+## Optional editorial sources
+
+Think with Google and accessible Coresight reports are automatically collected as optional research context. Dates, access diagnostics, private evidence hashes, researcher handoff, independent claim review, and cited report sections are integrated. They never supply product rankings. See [editorial source access](editorial-sources.md).

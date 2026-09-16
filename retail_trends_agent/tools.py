@@ -36,8 +36,11 @@ def _safe_status(source):
 def collect_data(base,con,cfg,replay=False,only_sources=None):
  if replay:return {'source_status':{'replay':{'status':'replay_no_network'}}}
  from .scrapers import collect_serpapi, collect_apify
+ from .editorial_sources import collect_editorial
  raw=Path(base)/'data'/'live'
- collectors={'census':lambda:collect_census(raw,con),
+ collectors={'think_with_google':lambda:collect_editorial(base,'think_with_google',cfg),
+ 'coresight':lambda:collect_editorial(base,'coresight',cfg),
+ 'census':lambda:collect_census(raw,con),
  'google_trends_historical':lambda:collect_google_historical(raw,con,cfg.get('products',[]),cfg.get('geography','US')),
  'google_trending_rss':lambda:collect_google_rss(raw),
  'google_shopping_discovery':lambda:collect_serpapi(base,cfg) if cfg.get('google_shopping_provider')=='serpapi' else load_discovery(base),
@@ -59,7 +62,9 @@ def candidate_inputs(calculation,cfg,source_status):
  for name in names:
   found=[c for c in calculation.get('candidates',[]) if c.get('product')==name]
   out.append({'as_of':calculation['as_of'],'geography':cfg.get('geography','US'),'comparison_windows':{str(n):{'current':[str(a),str(b)],'prior':[str(c),str(d)]} for n,(a,b,c,d) in windows(calculation['as_of']).items()},'configured_candidates':[{'candidate_id':name,'display_name':name,'identity_type':'configured_search_query_not_sku'}],'observed_history_coverage':[{'candidate_id':name,'history_available':bool(found),'observed_sources':sorted({x.get('source') for x in found if x.get('source')}),'period_statuses':[x.get('periods',{}) for x in found]}],'provider_status':_safe_status(source_status)})
+ from .editorial_sources import research_context
  for handoff in out:
+  handoff['supporting_research_articles']=research_context(source_status)
   name=handoff['configured_candidates'][0]['candidate_id']
   handoff['discovery_evidence']=[{k:group[k] for k in ('period','url','retrieved_at','metric','scope')} | {'row':row} for group in source_status.get('google_shopping_discovery',{}).get('groups',[]) for row in group['rows'] if row['product']==name]
  return out

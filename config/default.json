@@ -15,5 +15,9 @@
   ],
   "google_shopping_provider": "serpapi",
   "apify_enabled": true,
-  "scraper_cache_seconds": 3600
+  "scraper_cache_seconds": 3600,
+  "optional_research_sources": [
+    "think_with_google",
+    "coresight"
+  ]
 }

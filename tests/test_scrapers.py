@@ -143,7 +143,7 @@ def test_tools_route_only_requested_scraper(tmp_path,monkeypatch):
 
 
 def test_default_collection_omits_retired_movers(tmp_path,monkeypatch):
-    from retail_trends_agent import tools, providers
+    from retail_trends_agent import tools, providers, editorial_sources
     cfg=json.loads((Path(__file__).parents[1]/'config/default.json').read_text())
     assert cfg['required_sources']==['google_shopping_discovery','census']
     calls=[]
@@ -154,10 +154,11 @@ def test_default_collection_omits_retired_movers(tmp_path,monkeypatch):
     monkeypatch.setattr(scrapers,'collect_serpapi',collector('serpapi'))
     monkeypatch.setattr(scrapers,'collect_apify',collector('apify'))
     monkeypatch.setattr(tools,'load_context',lambda *a:{})
+    monkeypatch.setattr(editorial_sources,'collect_editorial',collector('editorial'))
     monkeypatch.setattr(providers,'collect_amazon_movers',lambda *a:pytest.fail('retired source was requested'))
     result=tools.collect_data(tmp_path,None,cfg)['source_status']
     assert 'amazon_movers' not in result and 'amazon_movers' not in providers.doctor()
-    assert 'amazon_bestsellers' in result and len(calls)==6
+    assert 'amazon_bestsellers' in result and len(calls)==8
     with pytest.raises(ValueError):tools.collect_data(tmp_path,None,cfg,only_sources=['amazon_movers'])
 
 

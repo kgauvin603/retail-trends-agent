@@ -1,4 +1,4 @@
-"""An explicit claim inventory for every numerical source row in the briefing."""
+"""An explicit claim inventory for every source row and editorial citation in the briefing."""
 def manifest(report):
     source=report.get('source_status',{}); result=[]; top_n=report.get('configuration',{}).get('top_n',10)
     def add(identifier,provider,statement,url):
@@ -29,6 +29,10 @@ def manifest(report):
     value=source.get('google_seasonality',{}); summary=value.get('summary',{})
     if summary.get('recurring_peak_months'):
         add('seasonality-1','google_seasonality',f"{value['product']}: recurring peak months {summary['recurring_peak_months']} in complete years {summary['complete_years']}, based on one five-year normalized weekly series. Search seasonality, not sales prediction.",value['url'])
+    from .editorial_sources import SOURCES as EDITORIAL_SOURCES, article_label
+    for name,spec in EDITORIAL_SOURCES.items():
+        for row in source.get(name,{}).get('rows',[]):
+            add('editorial-'+name+'-'+row['id'],name,f"{spec['label']} published {article_label(row['title'])} on {row['published_at']}. Public editorial context; study period and geography require verification.",row['url'])
     rankings=report.get('verified_rankings',report.get('rankings',{}))
     for key,names in rankings.items():
         provider,metric,unit,period=key.split('|')

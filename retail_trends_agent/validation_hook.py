@@ -45,6 +45,8 @@ def review(report, con):
     discovery_errors+=verify_context(checked.get('source_status',{}))
     from .scrapers import verify_apify
     discovery_errors+=verify_apify(checked.get('source_status',{}).get('apify_amazon',{}))
+    from .editorial_sources import verify_editorial
+    discovery_errors+=verify_editorial(checked.get('source_status',{}))
     from .claim_manifest import manifest
     expected_claims=manifest(checked)
     if checked.get('evidence_claims',[])!=expected_claims: discovery_errors.append('source claim inventory mismatch')

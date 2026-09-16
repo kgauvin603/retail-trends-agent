@@ -85,3 +85,7 @@ The production workflow now uses a bounded correction-and-revalidation loop. WAR
 ## Automated scraper connections
 
 SerpApi now collects Google Shopping rising queries for the week, month, and year. Apify provides a bounded Amazon list collector. See [configuration, limits, validation, and commands](docs/scraper-integrations.md). Both run through the existing collection tool and PASS-only publication gate.
+
+### Optional supporting research
+
+Think with Google and accessible Coresight reports provide automatically refreshed, dated editorial context. They are optional and excluded from product rankings. Restricted or outdated pages are skipped with explicit source diagnostics. See [editorial sources](docs/editorial-sources.md) for collection limits and validation.
