@@ -18,6 +18,10 @@ The production workflow and saved-report re-review use at most three validation 
 
 The default requires Google Shopping discovery, Amazon Movers & Shakers, and Census. Top-ten coverage remains required for each requested window. A source reporting zero records is not a successful connection. Optional sources have separate statuses rather than being silently treated as required or substituted for another metric.
 
+## Google Shopping freshness
+
+Imports and validation share a rolling 24-hour freshness check using timezone-aware UTC timestamps. A capture from the previous UTC date remains valid within that window; midnight alone does not expire evidence. Future timestamps, missing timezones, captures older than 24 hours, unrelated report dates, and provenance or value mismatches still fail. Capture timestamps remain visible in the report, and product-count requirements are unchanged.
+
 ## Amazon diagnostics
 
 The collector fetches the public US Kitchen & Dining Movers & Shakers page once per collection. It ignores scripts/styles for challenge detection; a background `robotdetection` or `CBI_ROBOT_MITIGATION` token is not a challenge. Real CAPTCHA forms stop collection.

@@ -126,3 +126,42 @@ def test_claim_inventory_covers_rendered_calculated_and_seasonal_findings():
     claims=manifest(report)
     assert len(claims)==2 and claims[0]['id'].startswith('calculated-')
     assert claims[1]['id']=='candidate-seasonality-example'
+
+
+def test_fresh_capture_survives_utc_midnight_and_timezone_conversion(tmp_path, monkeypatch):
+    from retail_trends_agent import discovery
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None): return datetime(2026, 9, 16, 0, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr(discovery, 'datetime', Clock)
+    directory=tmp_path/'data/discovery'; directory.mkdir(parents=True)
+    value=capture()
+    # Same instant as Sept 15 23:50 UTC; the source's local date is Sept 16.
+    value['retrieved_at']='2026-09-16T01:50:00+02:00'
+    (directory/'30.json').write_text(json.dumps(value))
+    groups=load_discovery(tmp_path)['groups']
+    assert groups and not verify_discovery(groups,'2026-09-16')
+    assert verify_discovery(groups,'2026-09-14')
+    assert verify_discovery(groups,'2026-09-17')
+    altered=copy.deepcopy(groups); altered[0]['rows'][0]['growth_pct']=9999
+    assert verify_discovery(altered,'2026-09-16')
+
+
+def test_import_and_validation_share_exact_freshness_boundary(tmp_path, monkeypatch):
+    import hashlib
+    from retail_trends_agent import discovery
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None): return datetime(2026, 9, 16, 0, 10, tzinfo=timezone.utc)
+    monkeypatch.setattr(discovery, 'datetime', Clock)
+    directory=tmp_path/'data/discovery'; directory.mkdir(parents=True)
+    path=directory/'30.json'
+    for stamp, accepted in [('2026-09-15T00:10:00+00:00',True),
+                            ('2026-09-15T00:09:59+00:00',False),
+                            ('2026-09-16T00:10:01+00:00',False),
+                            ('2026-09-16T00:00:00',False)]:
+        value=capture(); value['retrieved_at']=stamp; path.write_text(json.dumps(value))
+        group={k:value[k] for k in ('period','url','retrieved_at')}
+        group.update(raw_file=str(path),raw_hash=hashlib.sha256(path.read_bytes()).hexdigest(),rows=parse_capture(value))
+        assert bool(load_discovery(tmp_path)['groups']) is accepted
+        assert (not verify_discovery([group],'2026-09-16')) is accepted

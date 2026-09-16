@@ -2,11 +2,23 @@
 import hashlib
 import json
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 PERIODS = {'7': 'now 7-d', '30': 'today 1-m', '365': 'today 12-m'}
+
+
+def fresh_capture_time(value):
+    """Use one rolling 24-hour freshness rule for import and validation."""
+    captured = datetime.fromisoformat(value)
+    if captured.tzinfo is None or captured.utcoffset() is None:
+        raise ValueError('capture timestamp must include a timezone')
+    captured = captured.astimezone(timezone.utc)
+    age = (datetime.now(timezone.utc) - captured).total_seconds()
+    if age < 0: raise ValueError('capture timestamp is in the future')
+    if age > 86400: raise ValueError('snapshot expired; refresh browser capture')
+    return captured
 
 
 def parse_capture(capture):
@@ -34,8 +46,7 @@ def load_discovery(base):
     for path in sorted((Path(base) / 'data' / 'discovery').glob('*.json')):
         try:
             raw = path.read_bytes(); capture = json.loads(raw)
-            age = (datetime.now(timezone.utc) - datetime.fromisoformat(capture['retrieved_at'])).total_seconds()
-            if not 0 <= age <= 86400: raise ValueError('snapshot expired; refresh browser capture')
+            fresh_capture_time(capture['retrieved_at'])
             rows = parse_capture(capture)
             groups.append({'period': capture['period'], 'url': capture['url'], 'retrieved_at': capture['retrieved_at'],
                            'raw_file': str(path), 'raw_hash': hashlib.sha256(raw).hexdigest(),
@@ -61,9 +72,11 @@ def verify_discovery(groups, as_of):
             if hashlib.sha256(raw).hexdigest() != group['raw_hash']: raise ValueError('raw hash mismatch')
             if group['rows'] != parse_capture(capture): raise ValueError('query/rank/value mismatch')
             if any(group[k] != capture[k] for k in ('period', 'url', 'retrieved_at')): raise ValueError('provenance mismatch')
-            age = (datetime.now(timezone.utc) - datetime.fromisoformat(capture['retrieved_at'])).total_seconds()
-            if not 0 <= age <= 86400: raise ValueError('stale discovery evidence')
-            if capture['retrieved_at'][:10] != as_of: raise ValueError('as-of mismatch')
+            captured = fresh_capture_time(capture['retrieved_at'])
+            # A still-fresh capture may precede the report's UTC date by one day.
+            # Do not relabel evidence as belonging to an unrelated report date.
+            if not 0 <= (date.fromisoformat(as_of) - captured.date()).days <= 1:
+                raise ValueError('capture outside report date window')
         except Exception as exc: errors.append('Discovery verification: ' + str(exc))
     return errors
 
