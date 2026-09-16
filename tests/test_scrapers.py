@@ -62,17 +62,18 @@ class Apify:
     def post(self,url,headers,params,json,timeout):
         self.posts+=1
         assert headers['Authorization']=='Bearer private-apify-secret'
-        assert params['maxTotalChargeUsd']==0.05 and params['timeout']==120 and json['maxResults']==20
+        assert params['maxTotalChargeUsd']==0.05 and params['timeout']==120 and json['maxResults']==10
+        assert json['startUrls']==[{'url':scrapers.AMAZON_URLS['bestseller']}]
         return Response({'data':{'id':'run1'}},201)
     def get(self,url,headers,params,timeout):
         self.gets+=1
         if '/actor-runs/' in url:return Response({'data':{'id':'run1','status':'SUCCEEDED','defaultDatasetId':'dataset1','buildId':'build1','finishedAt':datetime.now(timezone.utc).isoformat(),'usageTotalUsd':0.011}})
         return Response([amazon_item()])
 
-def test_apify_partial_coverage_and_cache_no_repeated_spend(tmp_path):
+def test_apify_bestsellers_coverage_and_cache_no_repeated_spend(tmp_path):
     configure(tmp_path); provider=Apify()
     source=scrapers.collect_apify(tmp_path,{'apify_enabled':True},provider)
-    assert source['status']=='partial' and source['list_counts']=={'bestseller':1,'movers':0}
+    assert source['status']=='collected' and source['list_counts']=={'bestseller':1}
     assert not scrapers.verify_apify(source)
     assert scrapers.collect_apify(tmp_path,{'apify_enabled':True},provider)==source
     assert provider.posts==1
@@ -109,9 +110,10 @@ def test_apify_claim_inventory_and_safe_status(tmp_path):
     claims=manifest(report)
     assert len(claims)==1 and claims[0]['source']=='apify_amazon'
     assert 'Amazon list observations via Apify' in markdown(report)
+    assert 'Movers rows' not in markdown(report)
     status=source_statuses(report['source_status'])[0]
     assert status['provider']=='apify' and status['record_type']=='product_ranks'
-    assert 'raw_file' not in json.dumps(status) and status['list_counts']['movers']==0
+    assert 'raw_file' not in json.dumps(status) and 'movers' not in status['list_counts']
 
 def test_serp_empty_results_are_not_ready(tmp_path):
     configure(tmp_path)
@@ -138,3 +140,47 @@ def test_tools_route_only_requested_scraper(tmp_path,monkeypatch):
     monkeypatch.setattr(scrapers,'collect_apify',lambda base,cfg:calls.append('apify') or {'status':'partial'})
     result=collect_data(tmp_path,None,{'google_shopping_provider':'serpapi'},only_sources=['google_shopping_discovery'])
     assert calls==['serpapi'] and list(result['source_status'])==['google_shopping_discovery']
+
+
+def test_default_collection_omits_retired_movers(tmp_path,monkeypatch):
+    from retail_trends_agent import tools, providers
+    cfg=json.loads((Path(__file__).parents[1]/'config/default.json').read_text())
+    assert cfg['required_sources']==['google_shopping_discovery','census']
+    calls=[]
+    def collector(name):
+        return lambda *a,**k: calls.append(name) or {'status':'collected'}
+    for name in ('collect_census','collect_google_historical','collect_google_rss','collect_best_sellers'):
+        monkeypatch.setattr(tools,name,collector(name))
+    monkeypatch.setattr(scrapers,'collect_serpapi',collector('serpapi'))
+    monkeypatch.setattr(scrapers,'collect_apify',collector('apify'))
+    monkeypatch.setattr(tools,'load_context',lambda *a:{})
+    monkeypatch.setattr(providers,'collect_amazon_movers',lambda *a:pytest.fail('retired source was requested'))
+    result=tools.collect_data(tmp_path,None,cfg)['source_status']
+    assert 'amazon_movers' not in result and 'amazon_movers' not in providers.doctor()
+    assert 'amazon_bestsellers' in result and len(calls)==6
+    with pytest.raises(ValueError):tools.collect_data(tmp_path,None,cfg,only_sources=['amazon_movers'])
+
+
+def test_apify_rejects_movers_in_new_runs_but_verifies_historical_scope(tmp_path):
+    run={'id':'old-run','finishedAt':datetime.now(timezone.utc).isoformat()}
+    with pytest.raises(ValueError):scrapers.apify_result(tmp_path,run,[amazon_item('movers')])
+    source=scrapers.apify_result(tmp_path,run,[amazon_item()])
+    raw=json.loads(Path(source['raw_file']).read_text())
+    raw['requested_urls']=scrapers.AMAZON_URLS
+    source.update(scrapers.evidence(tmp_path,'legacy-apify',raw))
+    source['list_counts']['movers']=0
+    assert not scrapers.verify_apify(source)
+
+
+def test_apify_old_scope_cache_does_not_leak_movers_status(tmp_path):
+    configure(tmp_path)
+    scrapers.save(tmp_path/'runtime/collectors/apify-result.json',{'checked_at':scrapers.timestamp(),'result':{'status':'partial','list_counts':{'bestseller':10,'movers':0}}})
+    source=scrapers.collect_apify(tmp_path,{'apify_enabled':True},Apify())
+    assert source['status']=='collected' and 'movers' not in source['list_counts']
+
+
+def test_apify_pending_old_scope_does_not_start_another_billable_job(tmp_path):
+    configure(tmp_path);provider=Apify()
+    scrapers.save(tmp_path/'runtime/collectors/apify-job.json',{'checked_at':scrapers.timestamp(),'run_id':'old-pending-run'})
+    source=scrapers.collect_apify(tmp_path,{'apify_enabled':True},provider)
+    assert source['code']=='previous_scope_run_pending' and provider.posts==0

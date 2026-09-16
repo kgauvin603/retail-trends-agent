@@ -118,7 +118,8 @@ def markdown(report):
         if key=='google_shopping_discovery' and state.get('provider')=='serpapi':
             description=f"Automatic SerpApi collection: {state.get('code','unavailable')}. New queries require product classification before ranking."
         elif key=='apify_amazon':
-            description=f"Apify collector: {state.get('code','not_connected')}. Best Seller rows: {state.get('list_counts',{}).get('bestseller',0)}; Movers rows: {state.get('list_counts',{}).get('movers',0)}."
+            description=f"Apify collector: {state.get('code','not_connected')}. Best Seller rows: {state.get('list_counts',{}).get('bestseller',0)}."
+            if 'movers' in state.get('list_counts',{}): description+=f" Historical Movers rows: {state['list_counts']['movers']}."
         elif status=='imported': description='Fresh browser capture; automatic refresh is not connected.'
         elif key=='census' and status in ('collected','partial'): description='Official advance estimates available; category context only.'
         elif key=='amazon_bestsellers' and status=='collected': description='Current Kitchen & Dining ranks available; not a growth measure.'

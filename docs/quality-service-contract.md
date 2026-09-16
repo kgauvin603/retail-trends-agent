@@ -16,15 +16,15 @@ The production workflow and saved-report re-review use at most three validation 
 4. Send rejected candidate claims back to research with their validation feedback. Refresh relevant source evidence for rejected source claims. Rebuild and revalidate the changed report.
 5. Stop on PASS, the attempt limit, or no progress. Credit exhaustion, access challenges, unconfigured access, and data gaps needing external input produce a blocked job. Failed runs preserve the last approved report and never send a substitute.
 
-The default requires Google Shopping discovery, Amazon Movers & Shakers, and Census. Top-ten coverage remains required for each requested window. A source reporting zero records is not a successful connection. Optional sources have separate statuses rather than being silently treated as required or substituted for another metric.
+The default requires Google Shopping discovery and Census. Amazon Movers & Shakers was retired at the owner’s request; it is neither collected nor a publication requirement. Amazon Best Sellers remains an active supporting source. Top-ten coverage remains required for each requested window. A source reporting zero records is not a successful connection. Optional sources have separate statuses rather than being silently treated as required or substituted for another metric.
 
 ## Google Shopping freshness
 
 Imports and validation share a rolling 24-hour freshness check using timezone-aware UTC timestamps. A capture from the previous UTC date remains valid within that window; midnight alone does not expire evidence. Future timestamps, missing timezones, captures older than 24 hours, unrelated report dates, and provenance or value mismatches still fail. Capture timestamps remain visible in the report, and product-count requirements are unchanged.
 
-## Amazon diagnostics
+## Historical Amazon Movers diagnostics
 
-The collector fetches the public US Kitchen & Dining Movers & Shakers page once per collection. It ignores scripts/styles for challenge detection; a background `robotdetection` or `CBI_ROBOT_MITIGATION` token is not a challenge. Real CAPTCHA forms stop collection.
+Movers & Shakers is no longer in the live collector registry or the Apify request. The parser and evidence checks remain available for previously saved reports. The retired collector targeted the public US Kitchen & Dining page. It ignores scripts/styles for challenge detection; a background `robotdetection` or `CBI_ROBOT_MITIGATION` token is not a challenge. Real CAPTCHA forms stop collection.
 
 Codes distinguish `source_empty`, `empty_response`, `access_challenge`, `http_error`, `timeout`, `network_error`, `parse_error`, `unexpected_page`, `unexpected_redirect`, `invalid_rank_change`, `duplicate_products`, and `incomplete_ranking`. Raw response hashes, timestamps, status, and response size are retained privately.
 

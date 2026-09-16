@@ -8,7 +8,7 @@ import hashlib, json
 from dataclasses import dataclass
 from pathlib import Path
 from .core import research, windows
-from .providers import collect_census, collect_google_historical, collect_google_rss, collect_amazon_movers
+from .providers import collect_census, collect_google_historical, collect_google_rss
 from .discovery import load_discovery, discover_names
 from .marketplace import collect_best_sellers
 from .context_sources import load_context
@@ -42,7 +42,6 @@ def collect_data(base,con,cfg,replay=False,only_sources=None):
  'google_trending_rss':lambda:collect_google_rss(raw),
  'google_shopping_discovery':lambda:collect_serpapi(base,cfg) if cfg.get('google_shopping_provider')=='serpapi' else load_discovery(base),
  'apify_amazon':lambda:collect_apify(base,cfg),
- 'amazon_movers':lambda:collect_amazon_movers(raw),
  'amazon_bestsellers':lambda:collect_best_sellers(raw)}
  context_names={'helium10','pinterest','google_seasonality'}
  static={'tiktok':{'status':'unconfigured','reason':'No supported product-ranking connection configured.'},

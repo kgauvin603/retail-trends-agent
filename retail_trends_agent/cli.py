@@ -1,7 +1,7 @@
 import argparse, json
 from pathlib import Path
 from .core import db, import_csv, import_google_trends, import_amazon_snapshot, now, research
-from .providers import doctor, collect_census, collect_amazon_movers
+from .providers import doctor, collect_census
 from .marketplace import collect_best_sellers
 from .validate import validate
 from .orchestrator import run as orchestrated_run, start_detached, start_prepare_delivery_detached, job_status, prepare_delivery

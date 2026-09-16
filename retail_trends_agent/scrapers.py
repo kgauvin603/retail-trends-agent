@@ -15,6 +15,8 @@ from .discovery import PERIODS, fresh_capture_time, parse_capture
 APIFY_ACTOR = 'santamaria-automations~amazon-bestsellers-scraper'
 AMAZON_URLS = {'bestseller':'https://www.amazon.com/gp/bestsellers/kitchen',
                'movers':'https://www.amazon.com/gp/movers-and-shakers/kitchen'}
+# Legacy scopes remain verifiable for historical reports; new runs request only Best Sellers.
+APIFY_URLS = {'bestseller': AMAZON_URLS['bestseller']}
 
 
 def credentials(base):
@@ -132,19 +134,19 @@ def collect_serpapi(base,cfg,transport=requests):
             'unreviewed_queries':sum(r['classification']=='unreviewed' for g in groups for r in g['rows'])}
 
 
-def parse_apify(items):
+def parse_apify(items, urls=AMAZON_URLS):
     if not isinstance(items,list):raise ValueError('dataset schema')
     rows=[]; identities=set(); ranks=set()
     for item in items:
         kind=item['listType']; url=item['categoryUrl']; rank=item['position']; asin=item['asin']
-        if kind not in AMAZON_URLS or url.rstrip('/')!=AMAZON_URLS[kind]:raise ValueError('list scope mismatch')
+        if kind not in urls or url.rstrip('/')!=urls[kind]:raise ValueError('list scope mismatch')
         if item['marketplace']!='US' or not re.fullmatch(r'[A-Z0-9]{10}',asin):raise ValueError('identity mismatch')
         if type(rank)!=int or not 1<=rank<=100 or not isinstance(item['title'],str) or not item['title'].strip():raise ValueError('rank/title schema')
         if (kind,asin) in identities or (kind,rank) in ranks:raise ValueError('duplicate product/rank')
         fresh_capture_time(item['scrapedAt']); identities.add((kind,asin));ranks.add((kind,rank))
         rows.append({'asin':asin,'product':item['title'],'rank':rank,'list_type':kind,'url':url,
                      'retrieved_at':item['scrapedAt']})
-    for kind in AMAZON_URLS:
+    for kind in urls:
         positions=sorted(r['rank'] for r in rows if r['list_type']==kind)
         if positions!=list(range(1,len(positions)+1)):raise ValueError('incomplete rank sequence')
     return sorted(rows,key=lambda r:(r['list_type'],r['rank']))
@@ -152,9 +154,9 @@ def parse_apify(items):
 
 def apify_result(base,run,items):
     raw={'actor':APIFY_ACTOR,'run_id':run['id'],'build_id':run.get('buildId'),
-         'finished_at':run['finishedAt'],'requested_urls':AMAZON_URLS,'items':items}
-    rows=parse_apify(items); stamp=run['finishedAt'];fresh_capture_time(stamp)
-    counts={k:sum(r['list_type']==k for r in rows) for k in AMAZON_URLS}
+         'finished_at':run['finishedAt'],'requested_urls':APIFY_URLS,'items':items}
+    rows=parse_apify(items,APIFY_URLS); stamp=run['finishedAt'];fresh_capture_time(stamp)
+    counts={k:sum(r['list_type']==k for r in rows) for k in APIFY_URLS}
     return {'provider':'apify','automatic':True,'status':'collected' if all(counts.values()) else 'partial' if rows else 'empty',
             'code':'ok' if all(counts.values()) else 'partial_coverage' if rows else 'no_results',
             'url':'https://apify.com/'+APIFY_ACTOR.replace('~','/'),'run_id':run['id'],'build_id':run.get('buildId'),
@@ -171,23 +173,26 @@ def collect_apify(base,cfg,transport=requests):
     headers={'Authorization':'Bearer '+key};api='https://api.apify.com/v2'
     ttl=max(60,min(86400,int(cfg.get('scraper_cache_seconds',3600))))
     with collector_lock(base,'apify') as root:
-        cache=read_cache(root/'apify-result.json',ttl)
+        cache=read_cache(root/'apify-bestsellers-result.json',ttl)
         if cache:
             value=cache['result']
             if not value.get('raw_file') or not verify_apify(value):return value
-        job_path=root/'apify-job.json'; job=read_cache(job_path,86400)
+        # Do not overlap a pending/ambiguous run started under the retired scope.
+        if read_cache(root/'apify-job.json',86400):
+            return {**common,'status':'unavailable','code':'previous_scope_run_pending'}
+        job_path=root/'apify-bestsellers-job.json'; job=read_cache(job_path,86400)
         # An ambiguous POST must not launch a duplicate billable run.
         if job and not job.get('run_id'):return {**common,'status':'unavailable','code':'start_outcome_unknown'}
         try:
             if not job:
                 job={'checked_at':timestamp()};save(job_path,job)
-                payload={'startUrls':[{'url':u} for u in AMAZON_URLS.values()],
-                         'maxResultsPerCategory':10,'maxResults':20,'concurrency':1}
+                payload={'startUrls':[{'url':u} for u in APIFY_URLS.values()],
+                         'maxResultsPerCategory':10,'maxResults':10,'concurrency':1}
                 response=transport.post(api+'/acts/'+APIFY_ACTOR+'/runs',headers=headers,
                     params={'timeout':120,'memory':1024,'maxTotalChargeUsd':0.05,'waitForFinish':1},json=payload,timeout=25)
                 if response.status_code not in (200,201):
                     result={**common,'status':'unavailable','code':http_code(response.status_code),'http_status':response.status_code}
-                    save(root/'apify-result.json',{'checked_at':timestamp(),'result':result});job_path.unlink();return result
+                    save(root/'apify-bestsellers-result.json',{'checked_at':timestamp(),'result':result});job_path.unlink();return result
                 run=response.json()['data'];job['run_id']=run['id'];save(job_path,job)
             for _ in range(3):
                 response=transport.get(api+'/actor-runs/'+job['run_id'],headers=headers,params={'waitForFinish':20},timeout=25)
@@ -198,10 +203,10 @@ def collect_apify(base,cfg,transport=requests):
             if run['status']!='SUCCEEDED':
                 result={**common,'status':'unavailable','code':'actor_'+run['status'].lower().replace('-','_'),'run_id':run['id']}
             else:
-                response=transport.get(api+'/datasets/'+run['defaultDatasetId']+'/items',headers=headers,params={'format':'json','limit':20},timeout=25)
+                response=transport.get(api+'/datasets/'+run['defaultDatasetId']+'/items',headers=headers,params={'format':'json','limit':10},timeout=25)
                 if response.status_code!=200:return {**common,'status':'unavailable','code':http_code(response.status_code),'run_id':run['id']}
                 result=apify_result(base,run,response.json())
-            save(root/'apify-result.json',{'checked_at':timestamp(),'result':result});job_path.unlink();return result
+            save(root/'apify-bestsellers-result.json',{'checked_at':timestamp(),'result':result});job_path.unlink();return result
         except requests.Timeout:return {**common,'status':'unavailable','code':'timeout','run_id':job.get('run_id')}
         except requests.RequestException:return {**common,'status':'unavailable','code':'network_error','run_id':job.get('run_id')}
         except (ValueError,KeyError,TypeError,AttributeError):return {**common,'status':'unavailable','code':'schema_error','run_id':job.get('run_id')}
@@ -212,10 +217,11 @@ def verify_apify(value):
     try:
         raw=Path(value['raw_file']).read_bytes();stored=json.loads(raw)
         if hashlib.sha256(raw).hexdigest()!=value['raw_hash']:raise ValueError('hash mismatch')
-        if stored['actor']!=APIFY_ACTOR or stored['requested_urls']!=AMAZON_URLS:raise ValueError('actor/scope mismatch')
+        urls=stored['requested_urls']
+        if stored['actor']!=APIFY_ACTOR or urls not in (APIFY_URLS,AMAZON_URLS):raise ValueError('actor/scope mismatch')
         if value['run_id']!=stored['run_id'] or value['retrieved_at']!=stored['finished_at']:raise ValueError('provenance mismatch')
         fresh_capture_time(value['retrieved_at'])
-        if parse_apify(stored['items'])!=value['rows']:raise ValueError('row mismatch')
-        if value['list_counts']!={k:sum(r['list_type']==k for r in value['rows']) for k in AMAZON_URLS}:raise ValueError('count mismatch')
+        if parse_apify(stored['items'],urls)!=value['rows']:raise ValueError('row mismatch')
+        if value['list_counts']!={k:sum(r['list_type']==k for r in value['rows']) for k in urls}:raise ValueError('count mismatch')
         return []
     except (OSError,ValueError,KeyError,TypeError,AttributeError):return ['Apify evidence integrity or freshness check failed.']

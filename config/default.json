@@ -11,7 +11,6 @@
   "max_validation_attempts": 3,
   "required_sources": [
     "google_shopping_discovery",
-    "amazon_movers",
     "census"
   ],
   "google_shopping_provider": "serpapi",

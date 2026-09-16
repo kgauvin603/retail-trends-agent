@@ -9,10 +9,10 @@
 - **Helium 10:** The free tool returned seven Home & Kitchen products with rounded estimated monthly units and revenue. The browser was already authenticated on a free account. `data/context/helium10.json` is a fresh browser import, not automated access. The official MCP requires Diamond or higher and OAuth; a password in `.env` alone does not enable it. No upgrade was purchased or seller account connected.
 - **Pinterest:** The public Trends overview exposes Pin-save spotlight topics. These are early-interest and seasonal context, not SKU sales. `data/context/pinterest.json` is a fresh browser import and expires after 24 hours.
 - **TikTok:** Public Creative Center previews expose hashtags. The old Top Products URL redirected to the redesigned homepage during the September 15 check. No current product ranking or supported automatic adapter was obtained.
-- **Amazon Movers & Shakers:** The collector now parses supported product-card layouts and returns typed diagnostics for empty pages, access challenges, HTTP errors, and parser failures. It no longer mistakes background robot-detection scripts for an access block. The live category page previously explicitly reported no movers. A 24-hour rank change must never populate weekly/monthly/yearly sales-growth columns. See `quality-service-contract.md` for the required-source publication gate.
+- **Amazon Movers & Shakers:** Retired at the owner’s request on September 16. Removed from live collection, Apify requests, and required-source publication checks. Historical evidence and parser support are retained.
 - **Circana / NIQ / Similarweb:** No licensed adapters or current product exports are configured. Similarweb Retail Intelligence contains estimates and connected first-party data; do not label all of it actual POS.
 
-- **Apify Amazon lists:** A bounded actor collects up to ten Kitchen & Dining products per requested list, with separate coverage diagnostics. Live testing returned Best Seller records but no Movers records. List positions remain separate from measured rank changes.
+- **Apify Amazon Best Sellers:** A bounded actor collects up to ten US Kitchen & Dining products. New runs request only Best Sellers. Positions remain distinct from measured sales growth.
 
 ## Reports and validation
 

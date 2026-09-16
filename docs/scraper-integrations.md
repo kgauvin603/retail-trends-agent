@@ -26,11 +26,11 @@ Each period has a cache. Authentication or quota errors stop remaining calls; er
 
 Actor: `santamaria-automations/amazon-bestsellers-scraper`.
 
-The input contains the US Kitchen & Dining Best Sellers and Movers & Shakers URLs. Runs request at most ten rows per list, twenty total, one category at a time, 1 GB memory, a 120-second actor timeout, and a **$0.05 maximum total charge**. No other provider credentials are sent to this community actor.
+The input contains only the US Kitchen & Dining Best Sellers URL. Runs request at most ten rows total, one category at a time, 1 GB memory, a 120-second actor timeout, and a **$0.05 maximum total charge**. No other provider credentials are sent to this community actor.
 
 The collector starts an asynchronous run and persists its run ID, then polls a bounded number of times. Later calls resume a pending run. A transport failure with an unknown start outcome stops new submissions for the persisted 24-hour job window; an operator can inspect the Apify console before clearing that marker. Completed results are cached for one hour. Successful actor status alone does not mean data exists: individual list counts distinguish full, partial, and empty results.
 
-The validator checks saved-response hashes, actor identity, run identity, UTC timestamps, marketplace, exact list URLs, ASINs, duplicate identities/ranks, and contiguous ranking positions. Apify observations have their own report section and claim inventory. List position is not a measured rank-change percentage or sales-growth rate. This adapter cannot satisfy the mandatory `amazon_movers` source by relabeling Best Seller data.
+The validator checks saved-response hashes, actor identity, run identity, UTC timestamps, marketplace, exact list URLs, ASINs, duplicate identities/ranks, and contiguous ranking positions. Apify observations have their own report section and claim inventory. List position is not a measured rank-change percentage or sales-growth rate. Movers & Shakers is retired and is not a required source. Best Seller data remains list-position evidence, never measured growth. Scope-specific caches prevent old Movers coverage diagnostics from entering new runs; legacy evidence remains verifiable. A pending or ambiguous legacy actor run blocks a new launch to avoid overlapping charges.
 
 ## Helium test result
 
