@@ -129,3 +129,47 @@ def test_optional_editorial_context_reaches_research_and_independent_review(tmp_
     assert 'raw_file' not in json.dumps(hands[0]['supporting_research_articles'])
     assert any(c['source']=='coresight' for c in reviews[0]['report']['evidence_claims'])
     assert 'Supporting research' in get_report(tmp_path,result['run_id'])['output']['report_markdown']
+
+
+def test_short_lists_pass_full_review_and_email_gate(tmp_path,monkeypatch):
+    setup(tmp_path,monkeypatch)
+    path=tmp_path/'config/default.json';cfg=json.loads(path.read_text())
+    cfg.update(top_n=10,min_products_per_period=1);path.write_text(json.dumps(cfg))
+    reviews=[];sent=[]
+    monkeypatch.setattr(tools,'research_candidate',lambda **kwargs:candidate())
+    def validate(base,payload):
+        reviews.append(payload)
+        assert payload['report']['configuration']['min_products_per_period']==1
+        assert payload['report']['configuration']['top_n']==10
+        return verdict(payload)
+    monkeypatch.setattr(tools,'llm_validate',validate)
+    monkeypatch.setattr(orchestrator,'deliver_output',lambda *a,**k:sent.append(1) or {'status':'dry_run'})
+    result=orchestrator.run(tmp_path,email_dry_run=True)
+    assert result['state']=='approved' and result['attempts']==1 and sent==[1]
+    text=get_report(tmp_path,result['run_id'])['output']['report_markdown']
+    assert text.count('Top 1 product searches')==3
+    assert text.count('Only 1 eligible product queries')==3
+
+
+def test_short_lists_still_require_independent_pass(tmp_path,monkeypatch):
+    setup(tmp_path,monkeypatch)
+    path=tmp_path/'config/default.json';cfg=json.loads(path.read_text())
+    cfg.update(top_n=10,min_products_per_period=1);path.write_text(json.dumps(cfg))
+    monkeypatch.setattr(tools,'research_candidate',lambda **kwargs:candidate())
+    monkeypatch.setattr(tools,'llm_validate',lambda base,payload:verdict(payload,warn=True))
+    monkeypatch.setattr(orchestrator,'deliver_output',lambda *a,**k:(_ for _ in ()).throw(AssertionError('must not send')))
+    result=orchestrator.run(tmp_path,email_dry_run=True)
+    assert result['state']!='approved' and result['attempts']==3
+    assert not get_run_status(tmp_path,result['run_id'])['report_available']
+
+
+def test_empty_product_period_still_blocks_with_relaxed_coverage(tmp_path,monkeypatch):
+    source=setup(tmp_path,monkeypatch)
+    path=tmp_path/'config/default.json';cfg=json.loads(path.read_text())
+    cfg.update(top_n=10,min_products_per_period=1);path.write_text(json.dumps(cfg))
+    for group in source['google_shopping_discovery']['groups']:
+        if group['period']=='7': group['rows']=[]
+    monkeypatch.setattr(tools,'research_candidate',lambda **k:(_ for _ in ()).throw(AssertionError('must not research empty period')))
+    result=orchestrator.run(tmp_path,email_dry_run=True)
+    assert result['state']=='blocked'
+    assert not get_run_status(tmp_path,result['run_id'])['report_available']

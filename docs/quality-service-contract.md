@@ -16,7 +16,7 @@ The production workflow and saved-report re-review use at most three validation 
 4. Send rejected candidate claims back to research with their validation feedback. Refresh relevant source evidence for rejected source claims. Rebuild and revalidate the changed report.
 5. Stop on PASS, the attempt limit, or no progress. Credit exhaustion, access challenges, unconfigured access, and data gaps needing external input produce a blocked job. Failed runs preserve the last approved report and never send a substitute.
 
-The default requires Google Shopping discovery and Census. Amazon Movers & Shakers was retired at the owner’s request; it is neither collected nor a publication requirement. Amazon Best Sellers remains an active supporting source. Top-ten coverage remains required for each requested window. A source reporting zero records is not a successful connection. Optional sources have separate statuses rather than being silently treated as required or substituted for another metric.
+The default requires Google Shopping discovery and Census. Amazon Movers & Shakers was retired at the owner’s request; it is neither collected nor a publication requirement. Amazon Best Sellers remains an active supporting source. Each requested window requires at least one supported product (`min_products_per_period: 1`) and displays up to ten (`top_n: 10`). Fewer than ten is acceptable with the actual count disclosed. Empty periods still block publication, and all evidence and quality checks remain mandatory. A source reporting zero records is not a successful connection. Optional sources have separate statuses rather than being silently treated as required or substituted for another metric.
 
 ## Google Shopping freshness
 

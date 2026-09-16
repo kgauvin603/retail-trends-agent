@@ -49,7 +49,7 @@ def preview(base, review_with_llm=False, saved_run=None):
         dimensions['accuracy']['reasons']=[f"Independent review of {len(claims)} source claims: {counts['pass']} passed, {counts['warn']} need corroboration, {counts['fail']} failed. Saved-record checks: {result['dimensions']['accuracy']['status']}."]
         groups=source.get('google_shopping_discovery',{}).get('groups',[])
         coverage={g['period']:min(cfg.get('top_n',10),sum(r['classification']=='product' for r in g['rows'])) for g in groups}
-        dimensions['completeness']['reasons']=[f"Qualifying product queries: week {coverage.get('7',0)}, month {coverage.get('30',0)}, year {coverage.get('365',0)}; target {cfg.get('top_n',10)} per window. Access and evidence gaps are listed in the briefing."]
+        dimensions['completeness']['reasons']=[f"Qualifying product queries: week {coverage.get('7',0)}, month {coverage.get('30',0)}, year {coverage.get('365',0)}; maximum {cfg.get('top_n',10)}, minimum {cfg.get('min_products_per_period',1)} per window. Access and evidence gaps are listed in the briefing."]
         dimensions['quality']['reasons']=[f"Every source row has an audit record. Independent publication review: {astra['result']['quality']['status']}."+(' Source-specific metrics remain separate; uncorroborated observations prevent full approval.' if astra['result']['quality']['status']!='pass' else '')]
     # A preview does not authorize delivery; mail transport is never called here.
     dto=build_email_output(text,False,dimensions,[])

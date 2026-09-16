@@ -28,7 +28,7 @@ def markdown(report):
     if sections:
         s += ['Live Google Shopping results identify rising interest in the product queries below. These are demand signals, not measured unit sales or a ranking of the entire retail market. Queries can describe product types, brands plus products, or unreleased items; a query does not establish availability.']
     else:
-        s += ['A top-10 product list could not be established from current source evidence. See source coverage below for the specific connection gaps.']
+        s += ['No eligible product list could be established from current source evidence. See source coverage below for the specific connection gaps.']
     s += sections
     source=report.get('source_status',{})
     amazon=source.get('amazon_bestsellers',{})

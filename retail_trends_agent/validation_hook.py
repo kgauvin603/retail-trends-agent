@@ -62,16 +62,16 @@ def review(report, con):
     checked['validation']['approved_claim_count']+=sum(c['status']=='pass' for c in checks if c['claim'] in {x['id'] for x in expected_claims})
     complete_discovery=False
     if checked.get('configuration',{}).get('discovery_mode')=='source_ranked':
-        top_n=checked['configuration'].get('top_n',10)
+        minimum=max(1,int(checked['configuration'].get('min_products_per_period',1)))
         counts={g['period']:len([r for r in g['rows'] if r['classification']=='product']) for g in groups}
         if counts:
             reasons=[r for r in reasons if r!='no eligible non-synthetic evidence/candidates']
         if required<=set(counts):
             reasons=[r for r in reasons if r!='missing required period sections']
-        complete_discovery=not discovery_errors and all(counts.get(p,0)>=top_n for p in required)
+        complete_discovery=not discovery_errors and all(counts.get(p,0)>=minimum for p in required)
         if complete_discovery:
             reasons=[r for r in reasons if r not in ('no eligible non-synthetic evidence/candidates','missing required period sections')]
-        else: reasons.append('top-'+str(top_n)+' product coverage incomplete for one or more requested windows')
+        else: reasons.append('fewer than '+str(minimum)+' supported products in one or more requested windows')
     # Quality guardrails: rendering must say what the source/metric is and never market it as sales.
     dimensions={
       'accuracy': {'status':'pass' if not any(x['status']=='fail' for x in checks) and not macro_checks(checked) and not discovery_errors else 'fail','reasons':[r for x in checks for r in x['reasons'] if x['status']=='fail']+macro_checks(checked)+discovery_errors},

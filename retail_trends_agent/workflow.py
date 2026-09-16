@@ -26,7 +26,7 @@ def execute(base,out,con,cfg,source,as_of,timeout=60,replay=False,seed_research=
 
     def build():
         calculated=tools.call('calculate_trends',actor='orchestrator',con=con,as_of=as_of,top_n=cfg.get('top_n',10))['calculation']
-        calculated['configuration']={k:cfg[k] for k in ('top_n','discovery_mode','geography','required_sources') if k in cfg}
+        calculated['configuration']={k:cfg[k] for k in ('top_n','min_products_per_period','discovery_mode','geography','required_sources') if k in cfg}
         report=tools.call('build_report',actor='orchestrator',calculation=calculated,source_status=source,candidate_research=list(research.values()),run_id=run_id)['report']
         report['research_method']='Source collectors, calculated evidence, and independently reviewed candidate research.'
         return report
@@ -54,7 +54,7 @@ def execute(base,out,con,cfg,source,as_of,timeout=60,replay=False,seed_research=
             if dimensions.get('completeness',{}).get('status')!='pass':
                 groups=source.get('google_shopping_discovery',{}).get('groups',[])
                 counts={g['period']:sum(r.get('classification')=='product' for r in g['rows']) for g in groups}
-                short=cfg.get('discovery_mode')=='source_ranked' and any(counts.get(p,0)<cfg.get('top_n',10) for p in ('7','30','365'))
+                short=cfg.get('discovery_mode')=='source_ranked' and any(counts.get(p,0)<max(1,int(cfg.get('min_products_per_period',1))) for p in ('7','30','365'))
                 if short:
                     issues.append(issue('coverage_incomplete','google_shopping_discovery'))
                     # Re-read supported imports; never manufacture missing rows.

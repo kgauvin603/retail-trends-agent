@@ -19,5 +19,6 @@
   "optional_research_sources": [
     "think_with_google",
     "coresight"
-  ]
+  ],
+  "min_products_per_period": 1
 }
