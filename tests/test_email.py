@@ -25,4 +25,4 @@ def test_live_test_is_labeled_and_deduplicated_without_smtp(tmp_path,monkeypatch
  assert 'LIVE TEST — NOT APPROVED' in next(p.get_content() for p in msg.walk() if p.get_content_type()=='text/markdown')
  monkeypatch.setattr(e,'_smtp_send',lambda *a: {})
  sent=e.live_test_delivery(tmp_path,'r2','2026-09-15',False,'# Report','{}',False)
- assert sent['status']=='accepted' and e.live_test_delivery(tmp_path,'r2','2026-09-15',False,'# Report','{}',False)['status']=='duplicate_suppressed'
+ assert sent['status']=='suppressed' and sent['reason']=='legacy_delivery_disabled_use_reviewed_output'

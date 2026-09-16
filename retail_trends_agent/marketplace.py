@@ -46,7 +46,8 @@ def collect_best_sellers(rawdir):
     from .providers import _raw
     try:
         response=requests.get(URL,timeout=20,headers={'User-Agent':'retail-trends-agent/0.1'}); response.raise_for_status()
-        if re.search(r'captcha|enter the characters you see|robot check',response.text,re.I):
+        from .amazon_movers import access_challenge
+        if access_challenge(response.text):
             return {'status':'blocked','url':URL,'reason':'Access challenge; collection stopped.'}
         rows=parse_best_sellers(response.text)
         path,digest=_raw(rawdir,'amazon-best-sellers-kitchen',response.content)

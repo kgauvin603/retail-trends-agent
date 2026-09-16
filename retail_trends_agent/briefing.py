@@ -40,6 +40,14 @@ def markdown(report):
             title=clean(row['product']); title=title if len(title)<=100 else title[:97]+'...'
             s.append(f"| {row['rank']} | [{title}](https://www.amazon.com/dp/{row['asin']}) |")
         s += [f"[Amazon source]({amazon['url']}). Captured {amazon['retrieved_at'][:16].replace('T',' ')} UTC."]
+    movers=source.get('amazon_movers',{})
+    if movers.get('status')=='collected' and movers.get('rows'):
+        s += ['', '## Amazon Movers & Shakers - Kitchen & Dining',
+              'Biggest gainers in category sales rank over 24 hours. This is rank movement, not unit-sales growth.',
+              '| # | Product | Rank now | Rank before | Rank improvement |', '| --- | --- | --- | --- | --- |']
+        for row in movers['rows'][:limit]:
+            s.append(f"| {row['mover_rank']} | [{clean(row['product'])}](https://www.amazon.com/dp/{row['asin']}) | {row['current_sales_rank']:,} | {row['previous_sales_rank']:,} | +{row['rank_increase_pct']:g}% |")
+        s += [f"[Amazon Movers & Shakers source]({movers['url']}). Captured {movers['retrieved_at']} UTC."]
     helium=source.get('helium10',{})
     if helium.get('rows'):
         s += ['', '## Helium 10 — sales estimates',
@@ -102,7 +110,9 @@ def markdown(report):
         if status=='imported': description='Fresh browser capture; automatic refresh is not connected.'
         elif key=='census' and status in ('collected','partial'): description='Official advance estimates available; category context only.'
         elif key=='amazon_bestsellers' and status=='collected': description='Current Kitchen & Dining ranks available; not a growth measure.'
-        elif key=='amazon_movers': description='No usable 24-hour mover records obtained in this run.'
+        elif key=='amazon_movers':
+            from .amazon_movers import MESSAGES
+            description=MESSAGES.get(state.get('code'),'No verified 24-hour mover records obtained in this run.')
         elif key=='google_trends_historical': description='Historical API access is not connected; browser observations are shown separately.'
         elif key=='tiktok': description='No product-ranking data obtained; public hashtag previews were not used as product evidence.'
         elif key in ('circana','niq','similarweb'): description='No licensed product dataset connected.'

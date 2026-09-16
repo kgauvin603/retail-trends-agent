@@ -31,16 +31,16 @@ def load_context(base):
     for name,prefix in ALLOWED.items():
         path=Path(base)/'data/context'/f'{name}.json'
         if not path.exists():
-            result[name]={'status':'unconfigured','url':prefix,'reason':'No fresh supported source export or browser capture.'}; continue
+            result[name]={'status':'unconfigured','code':'not_configured','url':prefix,'reason':'No fresh supported source export or browser capture.'}; continue
         try:
             raw=path.read_bytes(); value=json.loads(raw)
             if value.get('url','').split('?')[0]!=prefix: raise ValueError('unexpected source URL')
             age=(datetime.now(timezone.utc)-datetime.fromisoformat(value['retrieved_at'])).total_seconds()
             if not 0<=age<=86400: raise ValueError('capture expired; refresh required')
-            result[name]={**value,'status':'imported','raw_file':str(path),'raw_hash':hashlib.sha256(raw).hexdigest(),
+            result[name]={**value,'status':'imported','code':'ok','raw_file':str(path),'raw_hash':hashlib.sha256(raw).hexdigest(),
                           'reason':'Fresh browser import; automatic refresh is not configured.'}
             if name=='google_seasonality': result[name]['summary']=seasonal_summary(value['points'],value['retrieved_at'][:10])
-        except Exception as exc: result[name]={'status':'unavailable','url':prefix,'reason':str(exc)}
+        except Exception as exc: result[name]={'status':'unavailable','code':'stale_capture' if 'expired' in str(exc) else 'invalid_capture','url':prefix,'reason':str(exc)}
     return result
 
 

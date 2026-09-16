@@ -58,23 +58,20 @@ def safe_for_llm(value):
  if isinstance(value,list): return [safe_for_llm(x) for x in value]
  return value
 def prepare_delivery(base,run_dir):
- """Rebuild the immutable recipient DTO from saved evidence and re-review it.
-
- This intentionally performs no collection or Sol research.  It exists for a
- presentation-only repair where the exact reader-facing Markdown must be bound
- to a fresh Astra review before any delivery artifact is made.
- """
- from .cli import markdown
- base=Path(base); out=Path(run_dir); deterministic=json.loads((out/'validation.json').read_text()); research=json.loads((out/'research.json').read_text())
- final=deterministic.get('report',research); runid=final.get('run_id',research.get('run_id'))
- final['orchestration']={'run_id':runid,'source_status':final.get('source_status',research.get('source_status',{})),'validator':deterministic.get('dimensions',{}),'released':False}
- delivered=markdown(final); delivered_sha=hashlib.sha256(delivered.encode()).hexdigest()
- reviewed=registry().call('validate_report',actor='orchestrator',base=base,report={'report_markdown':delivered,'report':safe_for_llm(final)},deterministic=deterministic,allow_llm=research.get('llm_research',{}).get('status')=='ok')['llm_validation']
- astra=reviewed.get('result',{}); astra_ok=reviewed.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==reviewed.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
- final['llm_validation']=reviewed; final['orchestration']['validated_markdown_sha256']=delivered_sha; final['orchestration']['released']=bool(deterministic.get('ok') and astra_ok)
- dimensions,claims=delivery_summary(deterministic,reviewed,final['orchestration']['released']); dto=build_email_output(delivered,final['orchestration']['released'],dimensions,claims); final['orchestration']['email_output_sha256']=email_output_sha(dto)
- atomic(out/'final.json',final); atomic(out/'output.json',dto); (out/'final.md').write_text(dto['report_markdown']); atomic(out/'status.json',{'run_id':runid,'status':'approved' if final['orchestration']['released'] else 'incomplete','source_status':final['orchestration']['source_status'],'validator_error':deterministic.get('error'),'llm_validator_status':reviewed.get('status')})
- return {'run_dir':str(out),'status':'approved' if final['orchestration']['released'] else 'incomplete','email_output_sha256':final['orchestration']['email_output_sha256']}
+ """Use the same bounded gate for saved reports; this path never sends mail."""
+ from .workflow import execute
+ from .publication import run_directory
+ base=Path(base).resolve(); out=Path(run_dir).resolve()
+ if out!=run_directory(base,out.name): raise ValueError('run is outside the project')
+ report=json.loads((out/'research.json').read_text())
+ cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else report.get('configuration',{})
+ with (base/'runtime/weekly.lock').open('w') as lock:
+  try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  except BlockingIOError: return {'status':'overlap','exit_code':3}
+  # A new run ID preserves the earlier audit history and invalidates no past report.
+  runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
+  output=base/'runtime/runs'/runid; output.mkdir(parents=True)
+  return execute(base,output,db(base/'data/retail.sqlite'),cfg,report['source_status'],datetime.now(timezone.utc).date().isoformat(),seed_research=report.get('candidate_research',[]))
 def research_handoff(report, cfg):
  """Safe, explicit candidate and coverage contract for web research."""
  names=list(cfg.get('products',[])); observed=report.get('candidates',[])
@@ -86,42 +83,32 @@ def research_handoff(report, cfg):
  for key,val in report.get('source_status',{}).items():
   if isinstance(val,dict): source[key]={k:val.get(k) for k in ('status','reason','url','geography','required_access') if k in val}
  return {'as_of':report['as_of'],'geography':cfg.get('geography','US'),'comparison_windows':{str(n):{'current':[str(a),str(b)],'prior':[str(c),str(e)]} for n,(a,b,c,e) in windows(report['as_of']).items()},'configured_candidates':[{'candidate_id':x,'display_name':x,'identity_type':'configured_search_query_not_sku'} for x in names],'observed_history_coverage':coverage,'provider_status':source,'macro_context':safe_for_llm(report.get('macro_context',{}))}
-def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False):
- from .cli import markdown
- base=Path(base); runtime=base/'runtime'; runtime.mkdir(exist_ok=True); lock=runtime/'weekly.lock'; fd=open(lock,'w')
- try: fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
- except BlockingIOError: return {'status':'overlap','exit_code':3,'reason':'another run holds lock'}
- runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]; out=runtime/'runs'/runid; out.mkdir(parents=True); con=db(base/'data'/'retail.sqlite')
- cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else {'products':[],'geography':'US','top_n':10}
- tools=registry()
- if replay:
-  prior=sorted((base/'runtime/runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)
-  source=json.loads(prior[-1].read_text())['source_status'] if prior else {'replay':{'status':'unavailable','reason':'no prior source snapshot'}}
- else: source=tools.call('collect_data',actor='orchestrator',base=base,con=con,cfg=cfg,replay=False)['source_status']
- calculation=tools.call('calculate_trends',actor='orchestrator',con=con,as_of=as_of or datetime.now(timezone.utc).date().isoformat(),top_n=cfg.get('top_n',10))['calculation']
- calculation['configuration']={'top_n':cfg.get('top_n',10),'discovery_mode':cfg.get('discovery_mode','watchlist'),'geography':cfg.get('geography','US')}
- handoffs=candidate_inputs(calculation,cfg,source); maximum=min(len(handoffs),int(cfg.get('max_research_candidates',10)))
- candidate_research=[]
- for handoff in handoffs[:maximum]:
-  candidate_research.append({'handoff_digest':hashlib.sha256(json.dumps(handoff,sort_keys=True).encode()).hexdigest(),**tools.call('research_candidate',actor='orchestrator',base=base,handoff=handoff,checkpoint_dir=runtime/'checkpoints')}) if not replay else candidate_research.append({'candidate_id':handoff['configured_candidates'][0]['candidate_id'],'checkpoint':'replay','result':{'status':'replay_no_network'}})
- report=tools.call('build_report',actor='orchestrator',calculation=calculation,source_status=source,candidate_research=candidate_research,run_id=runid)['report']; report['retrieved_at']=datetime.now(timezone.utc).isoformat(); atomic(out/'research.json',report)
- cmd=[sys.executable,'-m','retail_trends_agent.validation_hook','--db',str(base/'data'/'retail.sqlite'),'--report',str(out/'research.json')]
- try: proc=subprocess.run(cmd,cwd=base,capture_output=True,text=True,timeout=timeout,check=False)
- except subprocess.TimeoutExpired: result={'ok':False,'error':'validator timeout'}
- else:
-  try: result=json.loads(proc.stdout)
-  except json.JSONDecodeError: result={'ok':False,'error':'validator malformed output'}
-  if proc.returncode or not valid_contract(result,runid,out/'research.json'): result={'ok':False,'error':'validator crash or malformed contract'}
- atomic(out/'validation.json',result); final=result.get('report',report); final['orchestration']={'run_id':runid,'source_status':source,'validator':result.get('dimensions',{}),'released':False}; atomic(out/'final.json',final)
- delivered_markdown=markdown(final)
- delivered_markdown_sha=hashlib.sha256(delivered_markdown.encode()).hexdigest()
- validated=tools.call('validate_report',actor='orchestrator',base=base,report={'report_markdown':delivered_markdown,'report':safe_for_llm(final)},deterministic=result,allow_llm=not replay and report.get('llm_research',{}).get('status')=='ok'); llm_v=validated['llm_validation']; final['llm_validation']=llm_v
- astra=llm_v.get('result',{}); astra_ok=llm_v.get('status')=='ok' and astra.get('approved') is True and astra.get('report_digest')==llm_v.get('report_digest') and all(astra.get(x,{}).get('status')=='pass' for x in ('accuracy','completeness','quality'))
- final['orchestration']['validated_markdown_sha256']=delivered_markdown_sha; final['orchestration']['released']=bool(result.get('ok') and astra_ok); atomic(out/'final.json',final)
- status='approved' if final['orchestration']['released'] else 'incomplete'; atomic(out/'status.json',{'run_id':runid,'status':status,'source_status':source,'validator_error':result.get('error'),'llm_validator_status':llm_v.get('status')});
- dimensions,claim_reasons=delivery_summary(result,llm_v,final['orchestration']['released']); dto=build_email_output(delivered_markdown,final['orchestration']['released'],dimensions,claim_reasons); output_sha=email_output_sha(dto); final['orchestration']['email_output_sha256']=output_sha; atomic(out/'output.json',dto); atomic(out/'final.json',final); (out/'final.md').write_text(dto['report_markdown'])
- delivery=tools.call('send_report',actor='orchestrator',sender=lambda:deliver_output(base,runid,status,dto,dry_run=email_dry_run,expected_sha=output_sha))['delivery']; atomic(out/'delivery.json',delivery)
- if status=='approved':
-  atomic(runtime/'last-good.json',final); (runtime/'last-good.md').write_text(markdown(final))
- fd.close()
- return {'status':status,'exit_code':0 if status=='approved' else 2,'run_dir':str(out)}
+def run(base, as_of=None, timeout=60, email_dry_run=False, replay=False, job_path=None):
+ from .workflow import execute
+ base=Path(base).resolve(); runtime=base/'runtime'; runtime.mkdir(parents=True,exist_ok=True); (base/'data').mkdir(exist_ok=True)
+ with (runtime/'weekly.lock').open('w') as lock:
+  try: fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+  except BlockingIOError: return {'status':'overlap','exit_code':3,'reason':'another run holds lock'}
+  runid=datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')+'-'+uuid.uuid4().hex[:8]
+  out=runtime/'runs'/runid; out.mkdir(parents=True); con=db(base/'data/retail.sqlite')
+  if job_path:
+   job=Path(job_path); prior=json.loads(job.read_text()); atomic(job,{**prior,'run_id':runid})
+  cfg=json.loads((base/'config/default.json').read_text()) if (base/'config/default.json').exists() else {'products':[],'geography':'US','top_n':10}
+  atomic(out/'service.json',{'schema_version':1,'run_id':runid,'state':'collecting','report_available':False,'attempt':0,'sources':[],'issues':[]})
+  try:
+   if replay:
+    prior=sorted((runtime/'runs').glob('*/status.json'),key=lambda x:x.stat().st_mtime)
+    source=json.loads(prior[-1].read_text()).get('source_status',{}) if prior else {}
+   else: source=registry().call('collect_data',actor='orchestrator',base=base,con=con,cfg=cfg)['source_status']
+   result=execute(base,out,con,cfg,source,as_of or datetime.now(timezone.utc).date().isoformat(),timeout,replay)
+   output=json.loads((out/'output.json').read_text())
+   if result['state']=='approved':
+    delivery=registry().call('send_report',actor='orchestrator',sender=lambda:deliver_output(base,runid,'approved',output,dry_run=email_dry_run,expected_sha=email_output_sha(output)))['delivery']
+    atomic(runtime/'last-good.json',json.loads((out/'final.json').read_text())); (runtime/'last-good.md').write_text(output['report_markdown'])
+   else: delivery={'status':'suppressed','reason':'pass_required'}
+   atomic(out/'delivery.json',delivery)
+   return result
+  except Exception:
+   atomic(out/'service.json',{'schema_version':1,'run_id':runid,'state':'failed','report_available':False,'attempt':0,'sources':[],'issues':[{'code':'workflow_error','message':'The job failed before release.'}]})
+   raise
+  finally: con.close()

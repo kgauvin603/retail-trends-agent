@@ -47,7 +47,8 @@ def load_discovery(base):
     for group in groups:
         if group['period'] not in latest or latest[group['period']]['retrieved_at'] < group['retrieved_at']:
             latest[group['period']] = group
-    return {'status': 'imported' if latest else 'unconfigured', 'url': 'https://trends.google.com/trends/explore',
+    return {'status': 'imported' if latest else 'unavailable' if errors else 'unconfigured',
+            'code': 'ok' if latest else 'stale_capture' if any('expired' in e for e in errors) else 'invalid_capture' if errors else 'not_configured', 'url': 'https://trends.google.com/trends/explore',
             'groups': list(latest.values()), 'errors': errors,
             'reason': 'Browser snapshot import; automatic weekly refresh requires an approved data connection.'}
 

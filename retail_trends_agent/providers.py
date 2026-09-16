@@ -37,13 +37,8 @@ def collect_google_historical(rawdir, con, products, geography='US'):
   return {'status':'unconfigured','url':'https://developers.google.com/search/apis/trends','reason':'official Trends API is alpha; no GOOGLE_TRENDS_API_KEY or GOOGLE_TRENDS_ACCESS_TOKEN configured','required_access':'approved Google Trends API alpha credential and documented endpoint access','tracked_candidates':products,'geography':geography}
  return {'status':'blocked','url':'https://developers.google.com/search/apis/trends','reason':'configured alpha credential detected but no published stable endpoint contract is hardcoded; supply documented approved endpoint configuration','tracked_candidates':products,'geography':geography}
 def collect_amazon_movers(rawdir):
- url='https://www.amazon.com/gp/movers-and-shakers'
- try:
-  r=requests.get(url,timeout=15,headers={'User-Agent':'retail-trends-agent/0.1 research contact'}); r.raise_for_status()
-  if 'robot' in r.text.lower() or 'captcha' in r.text.lower(): return {'status':'blocked','url':url,'reason':'access-control response; no bypass attempted','retrieved_at':now()}
-  p,h=_raw(rawdir,'amazon-movers',r.content)
-  return {'status':'unavailable','url':url,'raw_file':str(p),'raw_hash':h,'retrieved_at':now(),'observations_inserted':0,'reason':'Page retrieved, but no verified product rank records were extracted. This is not a working product-data connection.','semantics':'24-hour rank-change only; never multi-day sales growth'}
- except Exception as e: return {'status':'blocked','url':url,'reason':type(e).__name__,'retrieved_at':now()}
+ from .amazon_movers import collect_movers
+ return collect_movers(rawdir)
 def collect_census(rawdir, con=None):
     from .advance import collect_advance
     return collect_advance(rawdir, con)

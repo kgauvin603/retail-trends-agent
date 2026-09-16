@@ -7,5 +7,11 @@
   "timeout_seconds": 15,
   "cache_hours": 24,
   "stale_days": 35,
-  "discovery_mode": "source_ranked"
+  "discovery_mode": "source_ranked",
+  "max_validation_attempts": 3,
+  "required_sources": [
+    "google_shopping_discovery",
+    "amazon_movers",
+    "census"
+  ]
 }

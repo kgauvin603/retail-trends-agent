@@ -11,6 +11,9 @@ def manifest(report):
     value=source.get('amazon_bestsellers',{})
     for row in value.get('rows',[])[:top_n]:
         add('amazon-bsr-'+row['asin'],'amazon_bestsellers',f"{row['product']} ({row['asin']}): category sales rank {row['rank']} in {value['category']}, captured {value['retrieved_at']}. Current rank, not growth.",value['url'])
+    value=source.get('amazon_movers',{})
+    for row in value.get('rows',[])[:top_n]:
+        add('amazon-mover-'+row['asin'],'amazon_movers',f"{row['product']} ({row['asin']}): mover rank {row['mover_rank']}, current sales rank {row['current_sales_rank']}, previous rank {row['previous_sales_rank']}, reported improvement {row['rank_increase_pct']}% over 24 hours in {value['category']}, captured {value['retrieved_at']}. Rank movement, not sales growth.",value['url'])
     value=source.get('helium10',{})
     for row in value.get('rows',[]):
         add('helium10-'+row['asin'],'helium10',f"{row['product']} ({row['asin']}): estimated monthly units {row['estimated_monthly_sales']}, estimated revenue {row['estimated_monthly_revenue']}; rounded estimates, not actual POS or growth.",value['url'])
@@ -23,4 +26,17 @@ def manifest(report):
     value=source.get('google_seasonality',{}); summary=value.get('summary',{})
     if summary.get('recurring_peak_months'):
         add('seasonality-1','google_seasonality',f"{value['product']}: recurring peak months {summary['recurring_peak_months']} in complete years {summary['complete_years']}, based on one five-year normalized weekly series. Search seasonality, not sales prediction.",value['url'])
+    rankings=report.get('verified_rankings',report.get('rankings',{}))
+    for key,names in rankings.items():
+        provider,metric,unit,period=key.split('|')
+        for name in names[:top_n]:
+            candidate=next(c for c in report.get('candidates',[]) if c['product']==name and c['source']==provider and c['metric']==metric and c['unit']==unit)
+            point=candidate['periods'][period]
+            result.append({'id':f'calculated-{key}-{name}','source':provider,
+                           'text':f"{name}: {period}-day {metric} growth {point['growth']}; unit {unit}; current window {point.get('window')}, prior window {point.get('prior_window')}.",
+                           'evidence_urls':candidate.get('evidence',[])})
+    for seasonal in report.get('candidate_seasonality',[]):
+        if seasonal.get('status') in ('pass','warn') and seasonal.get('evidence_urls'):
+            result.append({'id':'candidate-seasonality-'+seasonal['candidate_id'],'source':'candidate_research',
+                           'candidate_id':seasonal['candidate_id'],'text':seasonal['text'],'evidence_urls':seasonal['evidence_urls']})
     return result

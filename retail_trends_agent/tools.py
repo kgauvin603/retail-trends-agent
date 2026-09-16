@@ -33,10 +33,24 @@ class Registry:
 def sha(value): return hashlib.sha256(json.dumps(value,sort_keys=True,separators=(',',':')).encode()).hexdigest()
 def _safe_status(source):
  return {k:{a:v.get(a) for a in ('status','reason','url','geography','required_access') if a in v} for k,v in source.items() if isinstance(v,dict)}
-def collect_data(base,con,cfg,replay=False):
+def collect_data(base,con,cfg,replay=False,only_sources=None):
  if replay:return {'source_status':{'replay':{'status':'replay_no_network'}}}
  raw=Path(base)/'data'/'live'
- return {'source_status':{'census':collect_census(raw,con),'google_trends_historical':collect_google_historical(raw,con,cfg.get('products',[]),cfg.get('geography','US')),'google_trending_rss':collect_google_rss(raw),'google_shopping_discovery':load_discovery(base),'amazon_movers':collect_amazon_movers(raw),'amazon_bestsellers':collect_best_sellers(raw),**load_context(base),'tiktok':{'status':'unconfigured','url':'https://ads.tiktok.com/creative/creativeCenter/trends','reason':'No supported product-ranking adapter is configured; social trend previews need a fresh browser review.'},**{p:{'status':'unconfigured','reason':'No live licensed adapter is configured. A provider-authorized product export or API contract is required.'} for p in ('circana','niq','similarweb')}}}
+ collectors={'census':lambda:collect_census(raw,con),
+ 'google_trends_historical':lambda:collect_google_historical(raw,con,cfg.get('products',[]),cfg.get('geography','US')),
+ 'google_trending_rss':lambda:collect_google_rss(raw),
+ 'google_shopping_discovery':lambda:load_discovery(base),
+ 'amazon_movers':lambda:collect_amazon_movers(raw),
+ 'amazon_bestsellers':lambda:collect_best_sellers(raw)}
+ context_names={'helium10','pinterest','google_seasonality'}
+ static={'tiktok':{'status':'unconfigured','reason':'No supported product-ranking connection configured.'},
+ **{p:{'status':'unconfigured','reason':'No licensed product dataset connected.'} for p in ('circana','niq','similarweb')}}
+ selected=set(only_sources) if only_sources is not None else set(collectors)|context_names|set(static)
+ if selected-(set(collectors)|context_names|set(static)): raise ValueError('unsupported source repair')
+ result={name:collector() for name,collector in collectors.items() if name in selected}
+ if selected & context_names: result.update({name:value for name,value in load_context(base).items() if name in selected})
+ result.update({name:value for name,value in static.items() if name in selected})
+ return {'source_status':result}
 def calculate_trends(con,as_of,top_n): return {'calculation':research(con,as_of,top_n)}
 def candidate_inputs(calculation,cfg,source_status):
  out=[]
@@ -83,26 +97,21 @@ def build_email_output(markdown,approved,dimensions,claim_reasons):
  dto={'report_markdown':markdown,'validation':{'approved':bool(approved),'accuracy':dimensions.get('accuracy',{}),'completeness':dimensions.get('completeness',{}),'quality':dimensions.get('quality',{}),'claim_reasons':claim_reasons}}
  validate_email_output(dto); return dto
 def delivery_summary(deterministic,llm_validation,released):
- """Clean, conservative union of deterministic and independent Astra verdicts."""
- base=deterministic.get('dimensions',{}) if isinstance(deterministic,dict) else {}
- model=(llm_validation or {}).get('result',{}) if isinstance(llm_validation,dict) else {}
- model_ok=isinstance(model,dict) and (llm_validation or {}).get('status')=='ok'
- rank={'pass':0,'warn':1,'fail':2}; dimensions={}
+ """Reader-facing verdicts retain the worst dimension and claim status."""
+ base=deterministic.get('dimensions',{}); model=(llm_validation or {}).get('result',{})
+ model_ok=(llm_validation or {}).get('status')=='ok'; ranks={'pass':0,'warn':1,'fail':2}; dimensions={}
+ summaries={'accuracy':('All reported claims passed source and independent accuracy checks.','Some reported evidence has not passed independent accuracy checks.'),
+             'completeness':('Required source, product, and period coverage passed review.','Required source, product, or period coverage is incomplete.'),
+             'quality':('All reported claims passed independent quality review.','The report needs correction before publication.')}
  for name in ('accuracy','completeness','quality'):
-  local=base.get(name,{'status':'fail','reasons':['deterministic validator contract unavailable']})
-  remote=model.get(name,{'status':'fail','reasons':['independent Astra review unavailable']}) if model_ok else {'status':'fail','reasons':['independent Astra review unavailable']}
-  status=max((local.get('status','fail'),remote.get('status','fail')),key=lambda x:rank.get(x,2))
-  remote_text=' '.join(remote.get('reasons',[])).lower(); report=deterministic.get('report',{}) if isinstance(deterministic,dict) else {}; macro=report.get('macro_context',{}).get('census',{}); period=macro.get('latest_period'); candidates=report.get('candidates',[])
-  missing=not candidates or all(not c.get('periods') or any(x.get('status')!='ok' for x in c.get('periods',{}).values()) for c in candidates)
-  if name=='accuracy':
-   reasons=[f"{period} Census macro figures were independently corroborated; candidate source and date provenance remains incomplete." if period and ('corroborat' in remote_text or 'census' in remote_text and 'support' in remote_text) else 'Independent accuracy review is not sufficient to corroborate all reported evidence; source and date provenance is shown in the briefing.']
-  elif name=='completeness': reasons=['Comparable candidate history is missing for one or more requested periods; no ranking is approved.' if missing else 'Comparable candidate coverage was reviewed for the periods shown in the briefing.']
-  else: reasons=['The briefing distinguishes search interest, rank movement, and macro context; source/date provenance needs improvement.' if status!='pass' else 'The briefing uses metric-appropriate labels and citations.']
-  if not model_ok: reasons=['Independent Astra review unavailable.']
+  statuses=[base.get(name,{}).get('status','fail'),model.get(name,{}).get('status','fail') if model_ok else 'fail']
+  if model_ok: statuses += [c.get(name,'fail') for c in model.get('claims',[])]
+  status=max(statuses,key=lambda x:ranks.get(x,2))
+  reasons=[summaries[name][0 if status=='pass' else 1]]
+  if not model_ok: reasons.append('Independent review has not completed successfully.')
   dimensions[name]={'status':status,'reasons':reasons}
- claims=[]
- for x in deterministic.get('report',{}).get('validation',{}).get('checks',[]) if isinstance(deterministic,dict) else []: claims.append({'id':x.get('claim','deterministic'),'reasons':list(x.get('reasons',[]))})
- for x in model.get('claims',[]) if model_ok and isinstance(model.get('claims',[]),list) else []: claims.append({'id':x.get('id','astra_claim'),'reasons':['Independent Astra: '+r for r in x.get('reasons',[])]})
+ claims=[{'id':x.get('claim','deterministic'),'reasons':list(x.get('reasons',[]))} for x in deterministic.get('report',{}).get('validation',{}).get('checks',[])]
+ if model_ok: claims += [{'id':x.get('id','astra_claim'),'reasons':list(x.get('reasons',[]))} for x in model.get('claims',[])]
  return dimensions,claims
 def email_output_sha(dto):
  validate_email_output(dto); return sha(dto)
@@ -117,7 +126,7 @@ def validate_email_output(dto):
  return True
 def registry():
  r=Registry()
- r.register(ToolSpec('collect_data',('provider_network','sqlite_evidence_write'),('orchestrator',),('base','con','cfg','replay'),('source_status',),collect_data))
+ r.register(ToolSpec('collect_data',('provider_network','sqlite_evidence_write'),('orchestrator',),('base','con','cfg','replay','only_sources'),('source_status',),collect_data))
  r.register(ToolSpec('research_candidate',('responses_web_search','checkpoint_write'),('orchestrator',),('base','handoff','checkpoint_dir'),('candidate_id','checkpoint','result'),research_candidate))
  r.register(ToolSpec('calculate_trends',('sqlite_read',),('orchestrator',),('con','as_of','top_n'),('calculation',),calculate_trends))
  r.register(ToolSpec('build_report',(),('orchestrator',),('calculation','source_status','candidate_research','run_id'),('report',),build_report))

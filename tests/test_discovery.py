@@ -116,3 +116,13 @@ def test_validation_handoff_retains_only_valid_source_timestamp():
     value={'retrieved_at':'2026-09-15T21:00:00+00:00','raw_file':'/private/source','raw_hash':'secret'}
     assert safe_for_llm(value)=={'retrieved_at':'2026-09-15T21:00:00+00:00'}
     assert safe_for_llm({'retrieved_at':'secret'})=={}
+
+
+def test_claim_inventory_covers_rendered_calculated_and_seasonal_findings():
+    from retail_trends_agent.claim_manifest import manifest
+    report={'rankings':{'google_trends|search_interest|index|7':['example']},
+            'candidates':[{'product':'example','source':'google_trends','metric':'search_interest','unit':'index','periods':{'7':{'growth':0.2}},'evidence':['https://example.test']}],
+            'candidate_seasonality':[{'candidate_id':'example','status':'pass','text':'October peaks recur.','evidence_urls':['https://example.test']} ]}
+    claims=manifest(report)
+    assert len(claims)==2 and claims[0]['id'].startswith('calculated-')
+    assert claims[1]['id']=='candidate-seasonality-example'

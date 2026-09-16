@@ -20,6 +20,7 @@ def config(base):
 def doctor(base):
  d,missing=config(base); return {'configured':not missing,'missing':missing,'tls_mode':d.get('SMTP_TLS_MODE','starttls'),'recipients_count':2}
 def deliver(base, runid, status, html, md, validation, dry_run=False):
+ if not dry_run: return {'status':'suppressed','reason':'legacy_delivery_disabled_use_reviewed_output'}
  d,missing=config(base)
  if missing:return {'status':'unconfigured','missing':missing}
  if (Path(base)/'runtime/DELIVERY_PAUSED').exists(): return {'status':'paused','reason':'runtime_delivery_pause'}
@@ -44,7 +45,8 @@ def deliver_output(base,runid,status,output,dry_run=False,expected_sha=None):
  try: validate_email_output(output)
  except ValueError: return {'status':'failed','reason':'email_output_contract','ambiguous':False}
  if expected_sha and email_output_sha(output)!=expected_sha: return {'status':'failed','reason':'approved_output_tampered','ambiguous':False}
- if not output['validation']['approved']: return {'status':'suppressed','reason':'incomplete_or_failed_quality'}
+ from .publication import all_pass
+ if not output['validation']['approved'] or not all_pass(output['validation']): return {'status':'suppressed','reason':'incomplete_or_failed_quality'}
  return _deliver_rendered(base,runid,status,output,dry_run,live_test=False)
 def _rendered_message(d,runid,as_of,output,live_test):
  from .rendering import email_html, plain_text, render_pdf
@@ -57,6 +59,10 @@ def _as_of_from_markdown(markdown):
   if line.startswith('As of: '): return line.removeprefix('As of: ').strip() or 'current'
  return 'current'
 def _deliver_rendered(base,runid,status,output,dry_run,live_test):
+ if not dry_run:
+  from .publication import release_errors
+  errors=release_errors(base,runid,output)
+  if errors: return {'status':'suppressed','reason':'pass_required','codes':errors}
  d,missing=config(base); smtp_missing=[x for x in missing if live_test and x!='DELIVERY_ENABLED']
  required=smtp_missing if live_test else missing
  if required: return {'status':'unconfigured','missing':required}
@@ -68,6 +74,9 @@ def _deliver_rendered(base,runid,status,output,dry_run,live_test):
  if marker.exists(): return {'status':'duplicate_suppressed','reason':'delivery_attempt_already_recorded'}
  msg,pdf=_rendered_message(base,runid,_as_of_from_markdown(output['report_markdown']),output,live_test); eml=out/('live-test.eml' if live_test else 'delivery.eml'); eml.write_bytes(msg.as_bytes())
  if dry_run:return {'status':'dry_run','eml':str(eml),'pdf':str(pdf),'message_id':msg['Message-ID'],'recipients':list(RECIPIENTS)}
+ try:
+  with marker.open('x') as reservation: reservation.write(json.dumps({'status':'sending','message_id':msg['Message-ID']}))
+ except FileExistsError: return {'status':'duplicate_suppressed','reason':'delivery_attempt_already_recorded'}
  try:
   refused=_smtp_send(d,msg); result={'status':'accepted' if not refused else 'partial','message_id':msg['Message-ID'],'accepted':[x for x in RECIPIENTS if x not in refused],'refused':sorted(refused),'inbox_delivery_not_verified':True,'ambiguous':False,'pdf':str(pdf)}
  except smtplib.SMTPAuthenticationError as e: result={'status':'failed','reason':'authentication_rejected','smtp_code':e.smtp_code,'ambiguous':False,'message_id':msg['Message-ID']}
@@ -85,6 +94,7 @@ def _smtp_send(d,msg):
  return refused
 def live_test_delivery(base,runid,as_of,approved,md,validation,dry_run=False,validator_status='not_recorded'):
  """Explicit one-off test mail. It does not consult DELIVERY_PAUSED or scheduled delivery."""
+ if not dry_run: return {'status':'suppressed','reason':'legacy_delivery_disabled_use_reviewed_output'}
  base=Path(base).resolve(); d,missing=config(base)
  smtp_missing=[x for x in missing if x!='DELIVERY_ENABLED']
  if smtp_missing:return {'status':'unconfigured','missing':smtp_missing}

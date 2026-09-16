@@ -29,13 +29,18 @@ def review(report, con):
     present={p for c in checked.get('candidates',[]) for p in c.get('periods',{})}
     if not checked.get('candidates'): reasons.append('no eligible non-synthetic evidence/candidates')
     if not required <= present: reasons.append('missing required period sections')
+    for name in checked.get('configuration',{}).get('required_sources',[]):
+        state=checked.get('source_status',{}).get(name,{})
+        if state.get('status') not in ('collected','imported'): reasons.append('required source unavailable: '+name)
     if not checked.get('as_of'): reasons.append('missing as-of date')
     if not checked.get('limitations'): reasons.append('missing limitations')
     from .discovery import verify_discovery
     groups=checked.get('source_status',{}).get('google_shopping_discovery',{}).get('groups',[])
     discovery_errors=verify_discovery(groups,checked.get('as_of'))
     from .marketplace import verify_best_sellers
+    from .amazon_movers import verify_movers
     from .context_sources import verify_context
+    discovery_errors+=verify_movers(checked.get('source_status',{}).get('amazon_movers',{}))
     discovery_errors+=verify_best_sellers(checked.get('source_status',{}).get('amazon_bestsellers',{}))
     discovery_errors+=verify_context(checked.get('source_status',{}))
     from .claim_manifest import manifest
@@ -43,8 +48,12 @@ def review(report, con):
     if checked.get('evidence_claims',[])!=expected_claims: discovery_errors.append('source claim inventory mismatch')
     source_errors=discovery_errors+macro_checks(checked)
     for claim in expected_claims:
-        checks.append({'claim':claim['id'],'status':'fail' if source_errors else 'pass',
-                       'reasons':source_errors or ['Verified against saved source records; source meaning and date retained.'],
+        claim_errors=list(source_errors)
+        if claim.get('source')=='candidate_research':
+            evidence=next((x.get('result',{}).get('response_metadata',{}) for x in checked.get('candidate_research',[]) if x.get('candidate_id')==claim.get('candidate_id')), {})
+            if not evidence.get('web_search_completed') or not set(claim['evidence_urls'])<=set(evidence.get('source_urls',[])): claim_errors.append('Seasonality citations are not returned research sources.')
+        checks.append({'claim':claim['id'],'status':'fail' if claim_errors else 'pass',
+                       'reasons':claim_errors or ['Verified against saved source records; source meaning and date retained.'],
                        'evidence':claim['evidence_urls']})
     checked['validation']['approved_claim_count']+=sum(c['status']=='pass' for c in checks if c['claim'] in {x['id'] for x in expected_claims})
     complete_discovery=False
