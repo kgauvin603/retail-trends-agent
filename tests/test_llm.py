@@ -42,3 +42,27 @@ def test_incomplete_response_rejected_preserving_metadata(tmp_path,monkeypatch):
  out=l.research(tmp_path,{},lambda *a,**k:R(x)); assert out['error']=='response_not_completed' and out['response_metadata']['response_id']=='resp_safe'
 def test_malformed_fails(tmp_path,monkeypatch):
  configured(monkeypatch); assert l.research(tmp_path,{},lambda *a,**k:R({'output':[]}))['status']=='failed'
+
+def validator_claim(identifier):
+ return {'id':identifier,'accuracy':'pass','completeness':'pass','quality':'pass','reasons':['Corroborated.'],'evidence_urls':['https://tool.example/a']}
+
+def test_validator_batches_claim_inventory_and_aggregates_in_original_order(tmp_path,monkeypatch):
+ monkeypatch.setattr(l,'config',lambda b:{'key':'x','research_effort':'max','validator_effort':'high','validator_max_output_tokens':6000,'validator_batch_size':2,'errors':[]})
+ report={'report_markdown':'# Exact recipient report','report':{'evidence_claims':[{'id':f'e{i}'} for i in range(3)],'llm_research':{'result':{'claims':[{'id':f'r{i}'} for i in range(2)]}}}}
+ seen=[]
+ def post(*a,**k):
+  body=k['json']; prompt=body['input']; start=prompt.index('Safe report batch: ')+len('Safe report batch: '); bounded=json.loads(prompt[start:]); source=bounded['report']; ids=[x['id'] for x in source['evidence_claims']]+[x['id'] for x in source['llm_research']['result']['claims']]; seen.append(ids)
+  digest=__import__('hashlib').sha256(json.dumps(report,sort_keys=True).encode()).hexdigest(); result={'approved':True,'report_digest':digest,'claims':[validator_claim(x) for x in ids],**{d:{'status':'pass','reasons':[]} for d in ('accuracy','completeness','quality')}}
+  return R(response(result,model='gpt-6-astra'))
+ out=l.validate(tmp_path,report,post)
+ assert out['status']=='ok' and seen==[['e0','e1'],['e2','r0'],['r1']]
+ assert [x['id'] for x in out['result']['claims']]==['e0','e1','e2','r0','r1'] and out['result']['approved'] is True
+ assert out['response_metadata']['batch_count']==3
+
+def test_validator_batch_failure_stops_remaining_requests(tmp_path,monkeypatch):
+ monkeypatch.setattr(l,'config',lambda b:{'key':'x','research_effort':'max','validator_effort':'high','validator_max_output_tokens':6000,'validator_batch_size':1,'errors':[]})
+ report={'report_markdown':'# R','report':{'evidence_claims':[{'id':'e0'},{'id':'e1'}],'llm_research':{'result':{'claims':[]}}}}
+ calls=[]
+ def post(*a,**k): calls.append(1); raise __import__('requests').ReadTimeout()
+ out=l.validate(tmp_path,report,post)
+ assert out['status']=='failed' and out['batch_number']==1 and out['batch_count']==2 and len(calls)==1
