@@ -38,6 +38,19 @@ def test_serpapi_three_windows_cache_redaction_and_validation(tmp_path):
     changed=copy.deepcopy(source['groups']);changed[0]['rows'][0]['growth_pct']=300
     assert verify_discovery(changed,datetime.now(timezone.utc).date().isoformat())
 
+
+def test_serpapi_cache_applies_new_reviewed_classifications_without_refetch(tmp_path):
+    configure(tmp_path); provider=Serp()
+    first=scrapers.collect_serpapi(tmp_path,{},provider)
+    path=tmp_path/'config/query-classifications.json'
+    path.write_text(json.dumps({'air fryer':'product','new mystery':'product'}))
+    second=scrapers.collect_serpapi(tmp_path,{},provider)
+    assert len(provider.calls)==3 and second['unreviewed_queries']==0
+    assert all(g['rows'][1]['classification']=='product' for g in second['groups'])
+    assert all(a['raw_hash']!=b['raw_hash'] for a,b in zip(first['groups'],second['groups']))
+    assert not verify_discovery(second['groups'],datetime.now(timezone.utc).date().isoformat())
+
+
 def test_serp_quota_stops_remaining_windows_and_is_cached(tmp_path):
     configure(tmp_path); provider=Serp(429)
     result=scrapers.collect_serpapi(tmp_path,{},provider)

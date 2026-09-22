@@ -69,6 +69,20 @@ def product_classifications(base):
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def reclassify_serpapi_cache(base, cache):
+    """Apply reviewed labels to cached provider rows without refetching or changing facts."""
+    result=cache.get('result',{}); group=result.get('group')
+    if not group:return cache
+    raw_path=Path(group['raw_file']); raw_bytes=raw_path.read_bytes(); capture=json.loads(raw_bytes)
+    if hashlib.sha256(raw_bytes).hexdigest()!=group['raw_hash'] or group['rows']!=parse_capture(capture):
+        raise ValueError('cached discovery evidence mismatch')
+    classifications=product_classifications(base)
+    if capture.get('classifications')==classifications:return cache
+    capture['classifications']=classifications
+    updated={**group,**evidence(base,'serpapi-shopping-'+group['period'],capture),'rows':parse_capture(capture)}
+    return {**cache,'result':{**result,'group':updated}}
+
+
 def serpapi_group(base,period,key,transport=requests):
     params={'engine':'google_trends','data_type':'RELATED_QUERIES','q':'','cat':'18','geo':'US',
             'gprop':'froogle','date':PERIODS[period],'hl':'en','tz':'0'}
@@ -118,8 +132,10 @@ def collect_serpapi(base,cfg,transport=requests):
             if cache and cache['result'].get('group'):
                 try:
                     from .discovery import verify_discovery
+                    updated=reclassify_serpapi_cache(base,cache)
+                    if updated!=cache:cache=updated;save(path,cache)
                     if verify_discovery([cache['result']['group']],datetime.now(timezone.utc).date().isoformat()):cache=None
-                except (KeyError,TypeError):cache=None
+                except (OSError,ValueError,KeyError,TypeError):cache=None
             if not cache:
                 result=serpapi_group(base,period,key,transport); cache={'checked_at':timestamp(),'result':result};save(path,cache)
             results.append(cache['result'])
